@@ -43,7 +43,7 @@ def plot():
     import matplotlib.pyplot as plt
     from pathlib import Path
 
-    gamma, Gamma, alpha, h = 0.6, -0.6, -0.5, 0.4
+    gamma, Gamma, alpha, h = 0.6, 0.6, -0.5, 0.4
     k = np.linspace(-np.pi, np.pi, 1001)
     energy = epsilon(k, gamma, Gamma, alpha, h)
 
@@ -54,6 +54,7 @@ def plot():
                      color="#D67B53", alpha=0.3)
     plt.xlabel("k")
     plt.ylabel(r"$\epsilon(k)$")
+    plt.title(fr"$J=1,\Gamma={Gamma},\alpha={alpha}$")
 
     # 保存图片
     plt.savefig(r"D:\python-code\python-working\XY-Gamma\picture\energy_spectrum.png", dpi=300,bbox_inches="tight")

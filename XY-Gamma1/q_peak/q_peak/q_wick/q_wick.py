@@ -1,6 +1,6 @@
 """Periodic XY-Gamma chain. Run with NumPy and Matplotlib.
 
-Outputs four PNGs and one CSV. QFI and nQFI in the CSV are evaluated at
+Outputs five PNGs (figures 01-04 and 06) and one CSV. QFI and nQFI are evaluated at
 the nQFI peak q_N. Wave vectors are in radians. The primary alpha block
 comes first, followed by the comparison alpha block, each in N order.
 """
@@ -164,13 +164,12 @@ def numerical_peak(C):
 
 
 def theoretical_peak(model):
-    """Half-width prediction in the single-pocket region."""
+    """Evaluate q_inf = pi - arctan(sqrt(-J^2 gamma^2 - 4 alpha Gamma^2) / J)."""
     a = model.J * model.gamma
     b_squared = -a**2 - 4 * model.alpha * model.Gamma**2
-    pairing = np.hypot(a, model.Gamma * (1 + model.alpha))
-    if model.J <= abs(model.h) or b_squared <= 0 or pairing == 0:
+    if b_squared < 0 or model.J == 0:
         return np.nan
-    return float(np.pi - np.arctan2(np.sqrt(b_squared), model.J))
+    return float(np.pi - np.arctan(np.sqrt(b_squared) / model.J))
 
 
 def scan_model(model, sizes, q, plot_sizes=()):
@@ -251,14 +250,52 @@ def plot_size_curves(output, h, sizes, scans):
     save_plot(diff_fig, output, "04_absolute_q_difference_vs_N.png", bbox_inches="tight")
 
 
+def peak_exceedance_counts(sizes, q_inf, peaks):
+    """Count |q_n-q_inf|/pi > 2/n cumulatively over the sampled ring sizes."""
+    N = np.asarray(sizes)
+    q_N = np.array([peaks[n].q for n in N])
+    if not np.isfinite(q_inf) or not np.isfinite(q_N).all():
+        missing = np.full(N.shape, np.nan)
+        return missing, missing.copy()
+    exceeded = (abs(q_N - q_inf) / np.pi > 2.0 / N).astype(int)
+    return exceeded, np.cumsum(exceeded)
+
+
+def plot_peak_exceedance_counts(output, h, sizes, scans):
+    N = np.asarray(sizes)
+    fig, ax = plt.subplots(figsize=(5.6, 3.5), layout="constrained")
+    marks = np.linspace(0, len(N) - 1, min(17, len(N)), dtype=int).tolist()
+    maximum = 0
+    for (alpha, (q_inf, peaks)), color, marker in zip(scans.items(), COLORS, MARKERS):
+        _, counts = peak_exceedance_counts(N, q_inf, peaks)
+        ax.plot(N, counts, drawstyle="steps-post", color=color, marker=marker,
+                markevery=marks, markersize=3.8, markerfacecolor="white",
+                lw=1.15, ls="-", label=rf"$\alpha={alpha:g}$")
+        if np.isfinite(counts).any():
+            maximum = max(maximum, float(np.nanmax(counts)))
+    ax.set(xlabel=r"Ring size $N$", ylabel="Cumulative exceedance count",
+           title=rf"$h={h:g}$; $|q_n-q_\infty|/\pi>2/n$",
+           ylim=(-0.3, max(1, maximum) * 1.08 + 0.3))
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+    ax.margins(x=0.02)
+    ax.grid(axis="y", alpha=0.18, linewidth=0.6)
+    ax.legend(loc="upper left")
+    save_plot(fig, output, "06_cumulative_peak_exceedance_count_vs_N.png",
+              bbox_inches="tight")
+
+
 def write_peak_data(path, scans):
     with path.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(("N", "QFI_opt", "nQFI", "q_N", "q_inf", "|q_N-q_inf|/pi", "2/N"))
-        for q_inf, peaks in scans.values():
-            for N, peak in peaks.items():
+        writer.writerow(("N", "QFI_opt", "nQFI", "q_N", "q_inf", "|q_N-q_inf|/pi", "2/N",
+                         "alpha", "exceeds_2_over_N", "cumulative_exceedance_count"))
+        for alpha, (q_inf, peaks) in scans.items():
+            exceeded, counts = peak_exceedance_counts(list(peaks), q_inf, peaks)
+            for (N, peak), flag, count in zip(peaks.items(), exceeded, counts):
                 difference = abs(peak.q - q_inf) / np.pi
-                writer.writerow((N, peak.qfi, peak.nqfi, peak.q, q_inf, difference, 2.0 / N))
+                writer.writerow((N, peak.qfi, peak.nqfi, peak.q, q_inf, difference, 2.0 / N,
+                                 alpha, flag, count))
 
 
 def main():
@@ -266,9 +303,9 @@ def main():
     parser.add_argument("--J", type=float, default=1.0)
     parser.add_argument("--gamma", type=float, default=0.6)
     parser.add_argument("--Gamma", type=float, default=0.6)
-    parser.add_argument("--alpha", type=float, default=-0.5)
+    parser.add_argument("--alpha", type=float, default=-1)
     parser.add_argument("--compare-alpha", type=float, default=-0.4)
-    parser.add_argument("--h", type=float, default=0.4)
+    parser.add_argument("--h", type=float, default=0.5)
     parser.add_argument("--n-min", type=int, default=8)
     parser.add_argument("--n-max", type=int, default=100)
     parser.add_argument("--n-step", type=int, default=2)
@@ -310,8 +347,9 @@ def main():
     })
     plot_q_curves(args.output, model, q, curves, peaks, q_inf)
     plot_size_curves(args.output, model.h, sizes, scans)
+    plot_peak_exceedance_counts(args.output, model.h, sizes, scans)
     write_peak_data(args.output / "q_peak_data.csv", scans)
-    print(f"Saved four PNGs and q_peak_data.csv to {args.output.resolve()}")
+    print(f"Saved five PNGs (01-04, 06) and q_peak_data.csv to {args.output.resolve()}")
 
 
 if __name__ == "__main__":
