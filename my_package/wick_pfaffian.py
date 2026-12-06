@@ -77,6 +77,11 @@ def pfaffian(matrix):
         M[i + 2:, i + 2:] += (np.outer(v, u) - np.outer(u, v)) / p      # 更新余块 C
     return pf
 
+def wick_expectation(operators, psi):
+    return pfaffian(wick_matrix(operators, psi))
+
+
+
 if __name__ == "__main__":
     M = np.array([
         [0, -2, 0, 0],

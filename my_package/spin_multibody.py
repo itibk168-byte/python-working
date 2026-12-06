@@ -27,8 +27,7 @@ def two_site_kron(A, m, B, n, N):
         raise ValueError("m 和 n 必须在 1 到 N 之间")
 
 
-    if m == n:
-        raise ValueError("m 和 n 必须是两个不同的格点")
+
 
     operators = [I] * N
     operators[m - 1] = sp.csr_matrix(A)
