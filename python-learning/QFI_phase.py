@@ -1,8 +1,8 @@
 r"""XY–Gamma 周期链的最优余弦加权 QFI。
 
-运行：python xy_gamma_qfi.py
+运行：python QFI_phase.py
 依赖：NumPy、SciPy、Matplotlib
-重画：python xy_gamma_qfi.py --plot-only
+重画：python QFI_phase.py --plot-only
 图片默认写入 D:\python-code\python-working\python-learning\QFI。
 数据默认保存在脚本旁的 results 目录。--output 可为两者指定同一目录。
 
@@ -265,9 +265,40 @@ def evaluate_many(job):
     return np.array([solver.evaluate(alpha, h) for alpha, h in points])
 
 
+def phase_boundary_samples(data):
+    """在图一三条解析相界上等距取内点，跳过三相交点和扫描端点。"""
+    j, anisotropy_squared, exchange_squared = _phase_parameters(data)
+    alpha_min, alpha_max = data["alpha"][[0, -1]]
+    h_min, h_max = data["h"][[0, -1]]
+    alpha_c = -anisotropy_squared / exchange_squared
+    vertical = [(alpha_c, h) for h in np.linspace(h_min, j, 5)[1:-1]]
+    horizontal = [(alpha, j) for alpha in np.linspace(alpha_c, alpha_max, 5)[1:-1]]
+    curved = [(alpha, np.sqrt(j**2 - anisotropy_squared - exchange_squared * alpha))
+              for alpha in np.linspace(alpha_min, alpha_c, 5)[1:-1]]
+    groups = ("AF-Chiral", "AF-PM", "Chiral-PM")
+    coordinates = [(group, alpha, h)
+                   for group, points in zip(groups, (vertical, horizontal, curved))
+                   for alpha, h in points]
+    if not all(alpha_min < alpha < alpha_max and h_min < h < h_max
+               for _, alpha, h in coordinates):
+        raise ValueError("当前相图范围须包含三条相界的内点。")
+    return [(f"B{i}", *point) for i, point in enumerate(coordinates, start=1)]
+
+
+def boundary_results(samples, scaling):
+    ids, groups, alphas, fields = zip(*samples)
+    return dict(
+        boundary_ids=np.array(ids), boundary_groups=np.array(groups),
+        boundary_alpha=np.array(alphas), boundary_h=np.array(fields),
+        boundary_scaling=scaling,
+    )
+
+
 def compute(args):
     alpha = np.linspace(-1, 1, args.grid_points)
     h = np.linspace(0, 2, args.grid_points)
+    model = dict(J=np.array(J), gamma=np.array(GAMMA_XY), Gamma=np.array(GAMMA))
+    boundary = phase_boundary_samples(dict(alpha=alpha, h=h, **model))
     cut_alpha = np.linspace(-1, 1, args.cut_points)
     cut_h = np.linspace(0, 2, args.cut_points)
     sample_ids, sample_phase, sample_alpha, sample_h = zip(*SAMPLES)
@@ -277,8 +308,9 @@ def compute(args):
                 (args.N, args.q_samples, [(a, H_FIXED) for a in cut_alpha]),
                 (args.N, args.q_samples, [(ALPHA_EXTRA, field) for field in cut_h]),
                 (args.N, args.q_samples, [(a, H_EXTRA) for a in cut_alpha])]
-    scale_jobs = [(N, args.q_samples, list(zip(sample_alpha, sample_h)))
-                  for N in args.sizes]
+    size_points = list(zip(sample_alpha, sample_h))
+    size_points.extend((a, field) for _, _, a, field in boundary)
+    scale_jobs = [(N, args.q_samples, size_points) for N in args.sizes]
     start = time.perf_counter()
     jobs = scale_jobs + fixed_jobs + cut_jobs
     if args.workers == 1:
@@ -286,7 +318,8 @@ def compute(args):
     else:
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
             results = list(pool.map(evaluate_many, jobs))
-    scaling = np.stack(results[:len(scale_jobs)], axis=1)
+    all_scaling = np.stack(results[:len(scale_jobs)], axis=1)
+    scaling = all_scaling[:len(SAMPLES)]
     grid = np.stack(results[len(scale_jobs):-len(cut_jobs)], axis=1)
     cut_vs_h, cut_vs_alpha, cut_vs_h_extra, cut_vs_alpha_extra = results[-len(cut_jobs):]
     return dict(
@@ -294,12 +327,12 @@ def compute(args):
         cut_vs_h=cut_vs_h, cut_vs_alpha=cut_vs_alpha, cut_vs_h_extra=cut_vs_h_extra,
         cut_vs_alpha_extra=cut_vs_alpha_extra, N=np.array(args.N),
         alpha_fixed_extra=np.array(ALPHA_EXTRA), h_fixed_extra=np.array(H_EXTRA),
-        q_samples=np.array(args.q_samples), J=np.array(J), gamma=np.array(GAMMA_XY),
-        Gamma=np.array(GAMMA), alpha_fixed=np.array(ALPHA_FIXED), h_fixed=np.array(H_FIXED),
+        q_samples=np.array(args.q_samples), alpha_fixed=np.array(ALPHA_FIXED), h_fixed=np.array(H_FIXED),
         fields=np.array(FIELDS), sizes=np.array(args.sizes), scaling=scaling,
         sample_ids=np.array(sample_ids), sample_phase=np.array(sample_phase),
         sample_alpha=np.array(sample_alpha), sample_h=np.array(sample_h),
         runtime_seconds=np.array(time.perf_counter() - start),
+        **model, **boundary_results(boundary, all_scaling[len(SAMPLES):]),
     )
 
 
@@ -349,6 +382,10 @@ def write_csv(output, data):
           ((sample, data["sample_phase"][i], N, data["sample_alpha"][i],
             data["sample_h"][i], *data["scaling"][i, j])
            for i, sample in enumerate(data["sample_ids"]) for j, N in enumerate(data["sizes"])))
+    write("boundary_scaling.csv", ("sample", "boundary", "N", "alpha", "h"),
+          ((sample, data["boundary_groups"][i], N, data["boundary_alpha"][i],
+            data["boundary_h"][i], *data["boundary_scaling"][i, k])
+           for i, sample in enumerate(data["boundary_ids"]) for k, N in enumerate(data["sizes"])))
     write("parameter_cuts.csv", ("cut", "N", "alpha", "h"),
           ((f"vary_{variable}", int(data["N"]),
             x if variable == "alpha" else fixed_value,
@@ -362,6 +399,11 @@ GUIDE = "#657079"
 COLORS = ("#325D87", "#A6522C", "#217866")
 MARKERS = ("o", "s", "^")
 PHASE_NAMES = {"AF": "Antiferromagnetic", "Chiral": "Chiral", "PM": "Paramagnetic"}
+BOUNDARY_NAMES = {
+    "AF-Chiral": "AF–chiral boundary",
+    "AF-PM": "AF–PM boundary",
+    "Chiral-PM": "Chiral–PM boundary",
+}
 STYLE = {
     "font.family": "sans-serif",
     "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
@@ -471,6 +513,16 @@ def _phase_map(plt, data):
         ax.annotate(str(label), (x, y), xytext=(dx, dy), textcoords="offset points",
                     ha="left", va="center", fontsize=7.5, weight="bold", zorder=6,
                     color=text_color(x, y))
+    for label, group, x, y in zip(data["boundary_ids"], data["boundary_groups"],
+                                  data["boundary_alpha"], data["boundary_h"]):
+        ax.scatter(x, y, marker="D", s=33, facecolor="#F3C17B", edgecolor=INK,
+                   linewidth=0.85, zorder=7)
+        offset = {"AF-Chiral": (-7, 0), "AF-PM": (0, 8), "Chiral-PM": (-4, 9)}[group]
+        align = "right" if group == "AF-Chiral" else "center"
+        ax.annotate(label, (x, y), xytext=offset, textcoords="offset points",
+                    ha=align, va="center", fontsize=7.5, weight="bold", color=INK, zorder=8,
+                    bbox=dict(boxstyle="round,pad=0.13", facecolor="white",
+                              edgecolor="none", alpha=0.9))
     return figure
 
 
@@ -483,36 +535,44 @@ def _panel_label(ax, label):
     ax.text(0, 1.07, label, transform=ax.transAxes, fontsize=10, weight="bold", va="baseline")
 
 
-def _size_scaling(plt, data):
+def _size_scaling(plt, data, *, on_boundary=False):
     sizes = np.asarray(data["sizes"])
-    values = np.asarray(data["scaling"])[..., 0]
-    phase_values = np.asarray(data["sample_phase"])
+    if on_boundary:
+        values = data["boundary_scaling"][..., 0]
+        group_values = data["boundary_groups"]
+        ids, alphas, fields = (data["boundary_ids"], data["boundary_alpha"], data["boundary_h"])
+        groups = (
+            ("AF-Chiral", BOUNDARY_NAMES["AF-Chiral"], sizes, r"$F_Q^{\mathrm{opt}}/N$"),
+            ("AF-PM", BOUNDARY_NAMES["AF-PM"], sizes**0.75, r"$F_Q^{\mathrm{opt}}/N^{3/4}$"),
+            ("Chiral-PM", BOUNDARY_NAMES["Chiral-PM"], 1, QFI_LABEL),
+        )
+    else:
+        values = data["scaling"][..., 0]
+        group_values = data["sample_phase"]
+        ids, alphas, fields = data["sample_ids"], data["sample_alpha"], data["sample_h"]
+        groups = (
+            ("AF", PHASE_NAMES["AF"], sizes, r"$F_Q^{\mathrm{opt}}/N$"),
+            ("Chiral", PHASE_NAMES["Chiral"], np.sqrt(sizes), r"$F_Q^{\mathrm{opt}}/\sqrt{N}$"),
+            ("PM", PHASE_NAMES["PM"], 1, QFI_LABEL),
+        )
     dense = len(sizes) > 40
     figure, axes = plt.subplots(1, 3, sharex=True,
                                 figsize=(7.2, 2.92), layout="constrained")
-    phases = (
-        ("AF", "a", sizes, r"$F_Q^{\mathrm{opt}}/N$"),
-        ("Chiral", "b", np.sqrt(sizes), r"$F_Q^{\mathrm{opt}}/\sqrt{N}$"),
-        ("PM", "c", 1, QFI_LABEL),
-    )
     tick_step = (int(sizes[-1]) + 3) // 4
     ticks = tick_step * np.arange(5)
-    for ax, (phase, letter, divisor, ylabel) in zip(axes, phases):
-        indices = np.flatnonzero(phase_values == phase)
+    for ax, letter, (group, title, divisor, ylabel) in zip(axes, "abc", groups):
+        indices = np.flatnonzero(group_values == group)
         scaled = values[indices] / divisor
         ax.set(xscale="linear", yscale="linear", xlabel=r"Ring size $N$", ylabel=ylabel,
                xlim=(0, ticks[-1] * 1.05), ylim=(0, max(1, np.max(scaled) * 1.12)))
         ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-        ax.set_title(PHASE_NAMES[phase], pad=9)
+        ax.set_title(title, pad=9)
         _panel_label(ax, letter)
         _grid(ax)
 
-        for sample, series in zip(indices, scaled):
-            identifier = str(data["sample_ids"][sample])
-            idx = int(identifier[1:]) - 1
-            alpha = data["sample_alpha"][sample]
-            h = data["sample_h"][sample]
-            label = rf"{identifier}  $({alpha:g},\,{h:g})$"
+        for idx, (sample, series) in enumerate(zip(indices, scaled)):
+            alpha, h = alphas[sample], fields[sample]
+            label = rf"{ids[sample]}  $({alpha:.4g},\,{h:.4g})$"
             ax.plot(sizes, series, color=COLORS[idx], marker=MARKERS[idx],
                     linewidth=0.75 if dense else 1.15, markersize=1.5 if dense else 3.6,
                     markeredgewidth=0 if dense else 0.45, markeredgecolor="white",
@@ -581,7 +641,7 @@ def _cut_figure(plt, data, *, derivative):
 
 
 def plot_results(data, output):
-    """绘制相图、尺寸标度、参数截线与一阶差分。"""
+    """绘制相图、相区及相界尺寸标度、参数截线与一阶差分。"""
     import matplotlib.pyplot as plt
 
     output = Path(output)
@@ -592,6 +652,7 @@ def plot_results(data, output):
             ("02_size_scaling", _size_scaling),
             ("03_parameter_cuts", lambda plt, data: _cut_figure(plt, data, derivative=False)),
             ("04_parameter_derivatives", lambda plt, data: _cut_figure(plt, data, derivative=True)),
+            ("05_boundary_scaling", lambda plt, data: _size_scaling(plt, data, on_boundary=True)),
         ):
             figure = draw(plt, data)
             try:
@@ -605,7 +666,7 @@ def main():
     parser.add_argument("--grid-points", type=int, default=161)
     parser.add_argument("--cut-points", type=int, default=801)
     parser.add_argument("--sizes", type=int, nargs="+", default=SIZES,
-                        help="图二链长，默认取 32 到 512 之间的每个偶数")
+                        help="图二和图五的链长，默认取 32 到 512 之间的每个偶数")
     parser.add_argument("--q-samples", type=int, default=32, help="每格点的初始 q 区间数")
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--output", type=Path, help="为图片和数据指定同一输出目录")
@@ -637,12 +698,26 @@ def main():
                 (int(data["N"]), int(data["q_samples"]), points)
             )
             data["h_fixed_extra"] = np.array(H_EXTRA)
-        if missing_cut:
+        missing_boundary = "boundary_scaling" not in data
+        if missing_boundary:
+            if (float(data["J"]), float(data["gamma"]), float(data["Gamma"])) != (J, GAMMA_XY, GAMMA):
+                parser.error("请使脚本中的耦合常数与归档一致，再补算相界。")
+            boundary = phase_boundary_samples(data)
+            points = [(alpha, h) for _, _, alpha, h in boundary]
+            jobs = [(int(N), int(data["q_samples"]), points) for N in data["sizes"]]
+            print(f"补算 {len(boundary)} 个相界点，共 {len(jobs)} 个链长。", flush=True)
+            if args.workers == 1:
+                results = list(map(evaluate_many, jobs))
+            else:
+                with ProcessPoolExecutor(max_workers=args.workers) as pool:
+                    results = list(pool.map(evaluate_many, jobs))
+            data.update(boundary_results(boundary, np.stack(results, axis=1)))
+        if missing_cut or missing_boundary:
             write_csv(data_output, data)
             np.savez_compressed(archive, **data)
     else:
         print(f"Computing {args.grid_points**2} map points, "
-              f"{4*args.cut_points} cut points and {len(SAMPLES)*len(args.sizes)} size points.",
+              f"{4*args.cut_points} cut points and {2*len(SAMPLES)*len(args.sizes)} size points.",
               flush=True)
         data = compute(args)
         data_output.mkdir(parents=True, exist_ok=True)
