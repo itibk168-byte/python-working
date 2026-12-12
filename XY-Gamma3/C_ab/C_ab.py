@@ -15,6 +15,10 @@ def f_k(J,gamma,Gamma,alpha,h,N):
     :param N:
     :return:
     """
+    if N % 2 == 1:
+        raise ValueError("N must be even.")
+
+
     # 定义奇宇称和偶宇称的动量取值
     k_e = 2 * np.pi * np.linspace(-(N-1)/2,(N-1)/2,N) / N
     k_o = 2 * np.pi * np.linspace(-(N-2)/2,N/2,N) / N
@@ -26,9 +30,10 @@ def f_k(J,gamma,Gamma,alpha,h,N):
     # 偶宇称的基态能量
     E0_ke = np.sum(epsilon_ke) / 2
     for i in k_e:
-        if epsilon_ke[i] < 0:
-            E0_ke += epsilon_ke[i]
-    count_ke = np.count_nonzero(epsilon_ke)
+        j = np.argmin(np.abs(k_e - i))
+        if epsilon_ke[j] < 0:
+            E0_ke += epsilon_ke[j]
+    count_ke = np.count_nonzero(epsilon_ke < 0)
     if count_ke % 2 == 1:
         idx_ke = np.argmax(np.abs(epsilon_ke))
         E0_ke += 2 * np.abs(epsilon_ke[idx_ke])
@@ -40,9 +45,10 @@ def f_k(J,gamma,Gamma,alpha,h,N):
     # 奇宇称的基态能量
     E0_ko = np.sum(epsilon_ko) / 2
     for i in k_o:
-        if epsilon_ko[i] < 0:
-            E0_ko += epsilon_ko[i]
-    count_ko = np.count_nonzero(epsilon_ko)
+        j = np.argmin(np.abs(k_e - i))
+        if epsilon_ko[j] < 0:
+            E0_ko += epsilon_ko[j]
+    count_ko = np.count_nonzero(epsilon_ko < 0)
     if count_ko % 2 == 0:
         idx_ko = np.argmax(np.abs(epsilon_ko))
         E0_ko += 2 * np.abs(epsilon_ke[idx_ko])
@@ -77,9 +83,10 @@ def main():
     parser.add_argument("--Gamma", type=float, default=0.6)
     parser.add_argument("--alpha", type=float, default=-0.5)
     parser.add_argument("--h", type=float, default=0.4)
-    parser.add_argument("--N", type=int, default=4)
+    parser.add_argument("--N", type=int, default=8)
     args = parser.parse_args()
-    f_k(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
+    pair,E0,k,epsilon,count = f_k(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
+    print(pair,E0,k,epsilon,count)
 
 
 
