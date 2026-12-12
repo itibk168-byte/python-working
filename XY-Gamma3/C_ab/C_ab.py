@@ -1,0 +1,87 @@
+"""这是一个计算C_ab(r)的文件"""
+
+import  argparse
+import numpy as np
+
+def f_k(J,gamma,Gamma,alpha,h,N):
+    """
+    输入模型参数和粒子数，返回宇称空间，基态能量，k的取值，能谱和Bogoliubov准粒子的数量
+    pair = 1对应奇宇称空间，pair=0对应偶宇称空间
+    :param J:
+    :param gamma:
+    :param Gamma:
+    :param alpha:
+    :param h:
+    :param N:
+    :return:
+    """
+    # 定义奇宇称和偶宇称的动量取值
+    k_e = 2 * np.pi * np.linspace(-(N-1)/2,(N-1)/2,N) / N
+    k_o = 2 * np.pi * np.linspace(-(N-2)/2,N/2,N) / N
+
+    # 定义能谱
+    epsilon_ke = 2 * Gamma * (1 - alpha) * np.sin(k_e) + 2 * np.sqrt((J * np.cos(k_e) - h) ** 2 + (J ** 2 * gamma ** 2 + Gamma ** 2 * (alpha + 1) ** 2) * np.sin(k_e) ** 2)
+    epsilon_ko = 2 * Gamma * (1 - alpha) * np.sin(k_o) + 2 * np.sqrt((J * np.cos(k_o) - h) ** 2 + (J ** 2 * gamma ** 2 + Gamma ** 2 * (alpha + 1) ** 2) * np.sin(k_o) ** 2)
+
+    # 偶宇称的基态能量
+    E0_ke = np.sum(epsilon_ke) / 2
+    for i in k_e:
+        if epsilon_ke[i] < 0:
+            E0_ke += epsilon_ke[i]
+    count_ke = np.count_nonzero(epsilon_ke)
+    if count_ke % 2 == 1:
+        idx_ke = np.argmax(np.abs(epsilon_ke))
+        E0_ke += 2 * np.abs(epsilon_ke[idx_ke])
+        if epsilon_ke[idx_ke] < 0:
+            count_ke -= 1
+        else:
+            count_ke += 1
+
+    # 奇宇称的基态能量
+    E0_ko = np.sum(epsilon_ko) / 2
+    for i in k_o:
+        if epsilon_ko[i] < 0:
+            E0_ko += epsilon_ko[i]
+    count_ko = np.count_nonzero(epsilon_ko)
+    if count_ko % 2 == 0:
+        idx_ko = np.argmax(np.abs(epsilon_ko))
+        E0_ko += 2 * np.abs(epsilon_ke[idx_ko])
+        if epsilon_ko[idx_ko] < 0:
+            count_ko -= 1
+        else:
+            count_ko += 1
+
+    # 寻找真正的基态能量以及对应的宇称空间
+    if E0_ke < E0_ko:
+        E0 = E0_ke
+        k = k_e
+        epsilon = epsilon_ke
+        count = count_ke
+        pair=0
+    else:
+        E0 = E0_ko
+        k = k_o
+        epsilon = epsilon_ko
+        count = count_ko
+        pair=1
+    return pair, E0, k, epsilon, count
+
+
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--J", type=float, default=1.0)
+    parser.add_argument("--gamma", type=float, default=0.6)
+    parser.add_argument("--Gamma", type=float, default=0.6)
+    parser.add_argument("--alpha", type=float, default=-0.5)
+    parser.add_argument("--h", type=float, default=0.4)
+    parser.add_argument("--N", type=int, default=4)
+    args = parser.parse_args()
+    f_k(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
+
+
+
+if __name__ == "__main__":
+    main()

@@ -276,7 +276,7 @@ def plot_nine_grid(plt, ticker, fields, matrices, caption, state, output, stem):
         series = matrices[:, a, b]
         ax.axhline(0, color="#cbd3da", linewidth=0.65, zorder=0)
         ax.plot(fields, series, color="#245c7a", linewidth=0.9)
-        ax.set_title(rf"$K_{{{AXES[a]}{AXES[b]}}}$", loc="left", pad=4)
+        ax.set_title(rf"$\mathcal{{F}}_{{{AXES[a]}{AXES[b]}}}$", loc="left", pad=4)
         ax.set_xlim(fields[0], fields[-1])
         if np.all(series == 0):
             ax.set_ylim(-0.05, 0.05)
@@ -287,7 +287,6 @@ def plot_nine_grid(plt, ticker, fields, matrices, caption, state, output, stem):
     axes[-1, 0].xaxis.set_major_locator(ticker(nbins=5))
     figure.suptitle(caption + "\n" + state, fontsize=10)
     figure.supxlabel(r"Magnetic field $h$")
-    figure.supylabel(r"QFI matrix element $K_{ab}$")
     for extension in ("pdf", "png"):
         figure.savefig(output / f"{stem}.{extension}", dpi=400, facecolor="white")
     plt.close(figure)
@@ -308,7 +307,7 @@ def write_table(output, fields, momenta, matrices):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--N", type=int, default=100, help="偶数链长")
+    parser.add_argument("--N", type=int, default=512, help="偶数链长")
     parser.add_argument("--J", type=float, default=1.0)
     parser.add_argument("--gamma", type=float, default=0.6)
     parser.add_argument("--Gamma", type=float, default=0.6)
@@ -340,7 +339,7 @@ def main():
     figures = (
         ("01_kab_q0", r"$q=0$"),
         ("02_kab_qpi", r"$q=\pi$"),
-        ("03_kab_qstar", r"$q=q_\ast(h)$ (maximizes $\lambda_{\max}[K(q;h)]$)"),
+        ("03_kab_qstar", r"$q=q_\ast(h)$ (maximizes $\lambda_{\max}[\mathcal{F}(q;h)]$)"),
     )
     style = {
         "font.family": "DejaVu Sans",
