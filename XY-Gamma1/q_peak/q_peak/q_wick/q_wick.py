@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 
 
-OUTPUT = Path(r"D:\python-code\python-working\XY-Gamma1\q_peak\q_peak\q_wick")
+OUTPUT = Path(r"D:\软件\PyCharm warehouse\python-working\XY-Gamma1\q_peak\q_peak\q_wick")
 COLORS = ("#00647D", "#A34830")
 MARKERS = ("o", "s")
 
@@ -288,13 +288,13 @@ def plot_peak_exceedance_counts(output, h, sizes, scans):
 def write_peak_data(path, scans):
     with path.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(("N", "QFI_opt", "nQFI", "q_N", "q_inf", "|q_N-q_inf|/pi", "2/N",
+        writer.writerow(("N", "QFI_opt", "nQFI", "q_N", "q_N/pi", "q_inf", "|q_N-q_inf|/pi", "2/N",
                          "alpha", "exceeds_2_over_N", "cumulative_exceedance_count"))
         for alpha, (q_inf, peaks) in scans.items():
             exceeded, counts = peak_exceedance_counts(list(peaks), q_inf, peaks)
             for (N, peak), flag, count in zip(peaks.items(), exceeded, counts):
                 difference = abs(peak.q - q_inf) / np.pi
-                writer.writerow((N, peak.qfi, peak.nqfi, peak.q, q_inf, difference, 2.0 / N,
+                writer.writerow((N, peak.qfi, peak.nqfi, peak.q, peak.q / np.pi, q_inf, difference, 2.0 / N,
                                  alpha, flag, count))
 
 
@@ -303,11 +303,11 @@ def main():
     parser.add_argument("--J", type=float, default=1.0)
     parser.add_argument("--gamma", type=float, default=0.6)
     parser.add_argument("--Gamma", type=float, default=0.6)
-    parser.add_argument("--alpha", type=float, default=-1)
+    parser.add_argument("--alpha", type=float, default=-0.5)
     parser.add_argument("--compare-alpha", type=float, default=-0.4)
     parser.add_argument("--h", type=float, default=0.5)
     parser.add_argument("--n-min", type=int, default=8)
-    parser.add_argument("--n-max", type=int, default=100)
+    parser.add_argument("--n-max", type=int, default=30)
     parser.add_argument("--n-step", type=int, default=2)
     parser.add_argument("--plot-sizes", type=int, nargs="+", metavar="N")
     parser.add_argument("--q-points", type=int, default=2001)
@@ -336,6 +336,10 @@ def main():
         scans[comparison.alpha] = (other_inf, other_peaks)
 
     args.output.mkdir(parents=True, exist_ok=True)
+    csv_path = (args.output / "q_peak_data.csv").resolve()
+    write_peak_data(csv_path, scans)
+    print(f"CSV updated: {csv_path}", flush=True)
+    print("CSV column 5: q_N/pi", flush=True)
     plt.rcParams.update({
         "font.family": "sans-serif",
         "font.sans-serif": ["Arial", "DejaVu Sans"],
@@ -348,7 +352,6 @@ def main():
     plot_q_curves(args.output, model, q, curves, peaks, q_inf)
     plot_size_curves(args.output, model.h, sizes, scans)
     plot_peak_exceedance_counts(args.output, model.h, sizes, scans)
-    write_peak_data(args.output / "q_peak_data.csv", scans)
     print(f"Saved five PNGs (01-04, 06) and q_peak_data.csv to {args.output.resolve()}")
 
 

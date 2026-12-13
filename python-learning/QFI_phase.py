@@ -3,8 +3,9 @@ r"""XY–Gamma 周期链的最优余弦加权 QFI。
 运行：python QFI_phase.py
 依赖：NumPy、SciPy、Matplotlib
 重画：python QFI_phase.py --plot-only
-图片默认写入 D:\python-code\python-working\python-learning\QFI。
-数据默认保存在脚本旁的 results 目录。--output 可为两者指定同一目录。
+图片和数据默认写入脚本旁的 results 目录，可用 --output 指定其他目录。
+图一标注总 QFI 的尺寸幂律，并把三相交点的独立计算和拟合结果写入 CSV。
+同一目录另存一张省略采样点标记和编号的相图（01_phase_map_no_samples）。
 
 以原始余弦权重在连续 q∈[0,π] 和单位自旋方向上优化总 QFI。
 基态取两个物理宇称扇区中能量最低的纯态，能量数值简并时选偶宇称。
@@ -15,6 +16,7 @@ import csv
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 
@@ -33,7 +35,6 @@ from scipy.optimize import minimize_scalar
 J, GAMMA_XY, GAMMA = 1.0, 0.6, 0.6
 ALPHA_FIXED, H_FIXED = -0.5, 0.4
 ALPHA_EXTRA, H_EXTRA = 0.5, 1.2
-FIGURE_OUTPUT = Path(r"D:\python-code\python-working\python-learning\QFI")
 SIZES = tuple(range(32, 513, 2))
 SAMPLES = (
     ("A1", "AF", 0.50, 0.35), ("A2", "AF", 0.00, 0.65),
@@ -265,12 +266,27 @@ def evaluate_many(job):
     return np.array([solver.evaluate(alpha, h) for alpha, h in points])
 
 
+def phase_junction(data):
+    """三条解析相界的公共端点 (alpha_c, h_c)。"""
+    j, anisotropy_squared, exchange_squared = _phase_parameters(data)
+    if not exchange_squared:
+        raise ValueError("Gamma=0 时没有这三条相界的交点。")
+    return -anisotropy_squared / exchange_squared, j
+
+
+def evaluate_jobs(jobs, workers):
+    if workers == 1:
+        return list(map(evaluate_many, jobs))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(evaluate_many, jobs))
+
+
 def phase_boundary_samples(data):
     """在图一三条解析相界上等距取内点，跳过三相交点和扫描端点。"""
     j, anisotropy_squared, exchange_squared = _phase_parameters(data)
     alpha_min, alpha_max = data["alpha"][[0, -1]]
     h_min, h_max = data["h"][[0, -1]]
-    alpha_c = -anisotropy_squared / exchange_squared
+    alpha_c, _ = phase_junction(data)
     vertical = [(alpha_c, h) for h in np.linspace(h_min, j, 5)[1:-1]]
     horizontal = [(alpha, j) for alpha in np.linspace(alpha_c, alpha_max, 5)[1:-1]]
     curved = [(alpha, np.sqrt(j**2 - anisotropy_squared - exchange_squared * alpha))
@@ -298,7 +314,9 @@ def compute(args):
     alpha = np.linspace(-1, 1, args.grid_points)
     h = np.linspace(0, 2, args.grid_points)
     model = dict(J=np.array(J), gamma=np.array(GAMMA_XY), Gamma=np.array(GAMMA))
-    boundary = phase_boundary_samples(dict(alpha=alpha, h=h, **model))
+    phase_data = dict(alpha=alpha, h=h, **model)
+    boundary = phase_boundary_samples(phase_data)
+    junction = phase_junction(phase_data)
     cut_alpha = np.linspace(-1, 1, args.cut_points)
     cut_h = np.linspace(0, 2, args.cut_points)
     sample_ids, sample_phase, sample_alpha, sample_h = zip(*SAMPLES)
@@ -310,14 +328,11 @@ def compute(args):
                 (args.N, args.q_samples, [(a, H_EXTRA) for a in cut_alpha])]
     size_points = list(zip(sample_alpha, sample_h))
     size_points.extend((a, field) for _, _, a, field in boundary)
+    size_points.append(junction)
     scale_jobs = [(N, args.q_samples, size_points) for N in args.sizes]
     start = time.perf_counter()
     jobs = scale_jobs + fixed_jobs + cut_jobs
-    if args.workers == 1:
-        results = list(map(evaluate_many, jobs))
-    else:
-        with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            results = list(pool.map(evaluate_many, jobs))
+    results = evaluate_jobs(jobs, args.workers)
     all_scaling = np.stack(results[:len(scale_jobs)], axis=1)
     scaling = all_scaling[:len(SAMPLES)]
     grid = np.stack(results[len(scale_jobs):-len(cut_jobs)], axis=1)
@@ -332,8 +347,71 @@ def compute(args):
         sample_ids=np.array(sample_ids), sample_phase=np.array(sample_phase),
         sample_alpha=np.array(sample_alpha), sample_h=np.array(sample_h),
         runtime_seconds=np.array(time.perf_counter() - start),
-        **model, **boundary_results(boundary, all_scaling[len(SAMPLES):]),
+        junction_alpha=np.array(junction[0]), junction_h=np.array(junction[1]),
+        junction_scaling=all_scaling[-1],
+        **model, **boundary_results(boundary, all_scaling[len(SAMPLES):-1]),
     )
+
+
+
+def _fit_power(sizes, values, min_fraction):
+    """在大 N 窗口对 log(F_Q) = log(A) + a log(N) 做最小二乘拟合。"""
+    valid = np.isfinite(values) & (values > 0)
+    sizes, values = sizes[valid], values[valid]
+    if len(sizes) < 3:
+        return None
+    first = min(np.searchsorted(sizes, min_fraction * sizes[-1]), len(sizes) - 3)
+    sizes, values = sizes[first:], values[first:]
+    x, y = np.log(sizes), np.log(values)
+    exponent, log_prefactor = np.polyfit(x, y, deg=1)
+    residual = y - (log_prefactor + exponent * x)
+    total = np.sum((y - y.mean())**2)
+    return {
+        "N_min": int(sizes[0]), "N_max": int(sizes[-1]), "count": len(sizes),
+        "a": float(exponent), "A": float(np.exp(log_prefactor)),
+        "r_squared": float(1 - residual @ residual / total) if total > 0 else np.nan,
+    }
+
+
+def scaling_fits(data):
+    """分别拟合相内、相界和交点的总 QFI，每点比较两个大 N 窗口。"""
+    sizes = np.asarray(data["sizes"])
+    samples = [
+        *zip(data["sample_ids"], data["sample_phase"], data["sample_alpha"],
+             data["sample_h"], data["scaling"]),
+        *zip(data["boundary_ids"], data["boundary_groups"], data["boundary_alpha"],
+             data["boundary_h"], data["boundary_scaling"]),
+        ("T", "Junction", float(data["junction_alpha"]), float(data["junction_h"]),
+         data["junction_scaling"]),
+    ]
+    return [
+        (str(sample), str(group), float(alpha), float(h),
+         _fit_power(sizes, values[:, 0], 0.50), _fit_power(sizes, values[:, 0], 0.75))
+        for sample, group, alpha, h, values in samples
+    ]
+
+
+def write_junction_csv(output, data):
+    with (output / "junction_scaling.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(("sample", "N", "alpha", "h", *FIELDS))
+        writer.writerows(
+            ("T", N, float(data["junction_alpha"]), float(data["junction_h"]), *row)
+            for N, row in zip(data["sizes"], data["junction_scaling"])
+        )
+
+
+def write_scaling_fits_csv(output, data):
+    with (output / "scaling_fits.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        keys = ("N_min", "N_max", "count", "a", "A", "r_squared")
+        writer.writerow(("sample", "region", "alpha", "h", "fit_window", *keys))
+        for sample, group, alpha, h, primary, late in scaling_fits(data):
+            for window, fit in (("N>=0.50*Nmax", primary), ("N>=0.75*Nmax", late)):
+                if fit is not None:
+                    writer.writerow((sample, MAP_REGION_NAMES[group], alpha, h, window,
+                                     *(fit[key] for key in keys)))
+
 
 
 def parameter_cut_data(data):
@@ -399,6 +477,17 @@ GUIDE = "#657079"
 COLORS = ("#325D87", "#A6522C", "#217866")
 MARKERS = ("o", "s", "^")
 PHASE_NAMES = {"AF": "Antiferromagnetic", "Chiral": "Chiral", "PM": "Paramagnetic"}
+MAP_REGION_NAMES = {
+    "AF": "AFM", "Chiral": "Spiral", "PM": "PM", "AF-Chiral": "AFM–Spiral",
+    "AF-PM": "AFM–PM", "Chiral-PM": "Spiral–PM", "Junction": "Junction",
+}
+# 原脚本对图二、图五的密度曲线所用参考幂律换算到总 QFI，需对幂次加 1。
+# 交点静态关联取 Ising 参考指数，实际采用前需通过下方的两窗口核查。
+TOTAL_QFI_REFERENCE = {
+    "AF": 2, "Chiral": Fraction(3, 2), "PM": 1,
+    "AF-Chiral": 2, "AF-PM": Fraction(7, 4), "Chiral-PM": 1,
+    "Junction": Fraction(7, 4),
+}
 BOUNDARY_NAMES = {
     "AF-Chiral": "AF–chiral boundary",
     "AF-PM": "AF–PM boundary",
@@ -465,11 +554,36 @@ def _draw_phase_boundaries(ax, data):
         ax.plot([alpha_c, alpha_c], [max(0, ax.get_ylim()[0]), j], **boundary)
 
 
-def _phase_map(plt, data):
+
+def _scaling_labels(data):
+    """仅当两窗口的各样本拟合均支持参考幂时，才显示简分数。"""
+    by_group = {}
+    for _, group, _, _, primary, late in scaling_fits(data):
+        if primary is not None and late is not None:
+            by_group.setdefault(group, []).append((primary, late))
+
+    labels = {}
+    for group, fits in by_group.items():
+        reference = Fraction(TOTAL_QFI_REFERENCE[group])
+        strong_fit = all(window["N_max"] >= 128 and window["count"] >= 4
+                         and abs(window["a"] - float(reference)) <= 0.045
+                         for pair in fits for window in pair)
+        if strong_fit:
+            exponent = (str(reference.numerator) if reference.denominator == 1
+                        else rf"\frac{{{reference.numerator}}}{{{reference.denominator}}}")
+            labels[group] = rf"$F_Q^{{\rm opt}}\sim N^{{{exponent}}}$"
+        else:
+            exponent = np.median([primary["a"] for primary, _ in fits])
+            labels[group] = rf"$F_Q^{{\rm opt}}\propto N^{{a_{{\rm fit}}}},\ a_{{\rm fit}}\approx {exponent:.2f}$"
+    return labels
+
+
+
+def _phase_map(plt, data, *, show_samples=True):
     size = int(data["N"])
     alpha = data["alpha"]
     field = data["h"]
-    figure, ax = plt.subplots(figsize=(5.55, 4.2), layout="constrained")
+    figure, ax = plt.subplots(figsize=(6.65, 4.45), layout="constrained")
     values = data["grid"][..., 0]
     log_scale = mpl.colors.LogNorm(vmin=np.min(values[values > 0]) * 0.9,
                                    vmax=max(size**2, np.max(values)))
@@ -497,32 +611,61 @@ def _phase_map(plt, data):
         luminance = np.dot(linear_rgb, (0.2126, 0.7152, 0.0722))
         return "white" if luminance < 0.23 else INK
 
-    for x, y, phase in ((0.73, 0.10, "AF"), (0.12, 0.10, "Chiral"), (0.74, 0.73, "PM")):
+    powers = _scaling_labels(data)
+    for x, y, phase in ((0.73, 0.10, "AF"), (0.14, 0.09, "Chiral"), (0.77, 0.70, "PM")):
         alpha_at_label = alpha[0] + x * (alpha[-1] - alpha[0])
         field_at_label = field[0] + y * (field[-1] - field[0])
-        ax.text(x, y, PHASE_NAMES[phase], transform=ax.transAxes, ha="center", va="center",
-                fontsize=8, weight="semibold", zorder=4,
-                color=text_color(alpha_at_label, field_at_label))
+        color = text_color(alpha_at_label, field_at_label)
+        ax.text(x, y + 0.027, MAP_REGION_NAMES[phase], transform=ax.transAxes,
+                ha="center", va="center", fontsize=10, weight="bold", zorder=4, color=color)
+        if phase in powers:
+            ax.text(x, y - 0.021, powers[phase], transform=ax.transAxes,
+                    ha="center", va="center", fontsize=9, zorder=4, color=color)
 
-    for label, x, y in zip(data["sample_ids"], data["sample_alpha"], data["sample_h"]):
-        idx = int(str(label)[1:]) - 1
-        ax.scatter(x, y, marker=MARKERS[idx], s=27, facecolor="white", edgecolor=INK,
-                   linewidth=0.75, zorder=5)
-        near_left = x < alpha[0] + 0.13 * (alpha[-1] - alpha[0])
-        dx, dy = (6, 5) if near_left else (6, 0)
-        ax.annotate(str(label), (x, y), xytext=(dx, dy), textcoords="offset points",
-                    ha="left", va="center", fontsize=7.5, weight="bold", zorder=6,
-                    color=text_color(x, y))
-    for label, group, x, y in zip(data["boundary_ids"], data["boundary_groups"],
-                                  data["boundary_alpha"], data["boundary_h"]):
-        ax.scatter(x, y, marker="D", s=33, facecolor="#F3C17B", edgecolor=INK,
-                   linewidth=0.85, zorder=7)
-        offset = {"AF-Chiral": (-7, 0), "AF-PM": (0, 8), "Chiral-PM": (-4, 9)}[group]
-        align = "right" if group == "AF-Chiral" else "center"
-        ax.annotate(label, (x, y), xytext=offset, textcoords="offset points",
-                    ha=align, va="center", fontsize=7.5, weight="bold", color=INK, zorder=8,
-                    bbox=dict(boxstyle="round,pad=0.13", facecolor="white",
-                              edgecolor="none", alpha=0.9))
+    if show_samples:
+        for label, x, y in zip(data["sample_ids"], data["sample_alpha"], data["sample_h"]):
+            idx = int(str(label)[1:]) - 1
+            ax.scatter(x, y, marker=MARKERS[idx], s=27, facecolor="white", edgecolor=INK,
+                       linewidth=0.75, zorder=5)
+            near_left = x < alpha[0] + 0.13 * (alpha[-1] - alpha[0])
+            dx, dy = (6, 5) if near_left else (6, 0)
+            ax.annotate(str(label), (x, y), xytext=(dx, dy), textcoords="offset points",
+                        ha="left", va="center", fontsize=7.5, weight="bold", zorder=6,
+                        color=text_color(x, y))
+        for label, group, x, y in zip(data["boundary_ids"], data["boundary_groups"],
+                                      data["boundary_alpha"], data["boundary_h"]):
+            ax.scatter(x, y, marker="D", s=33, facecolor="#F3C17B", edgecolor=INK,
+                       linewidth=0.85, zorder=7)
+            offset = {"AF-Chiral": (-7, 0), "AF-PM": (0, 8), "Chiral-PM": (-4, 9)}[group]
+            align = "right" if group == "AF-Chiral" else "center"
+            ax.annotate(label, (x, y), xytext=offset, textcoords="offset points",
+                        ha=align, va="center", fontsize=7.5, weight="bold", color=INK, zorder=8,
+                        bbox=dict(boxstyle="round,pad=0.13", facecolor="white",
+                                  edgecolor="none", alpha=0.9))
+    j, anisotropy_squared, exchange_squared = _phase_parameters(data)
+    junction = (float(data["junction_alpha"]), float(data["junction_h"]))
+    alpha_curve = alpha[0] + 0.09 * (junction[0] - alpha[0])
+    h_curve = np.sqrt(j**2 - anisotropy_squared - exchange_squared * alpha_curve)
+    anchors = {
+        "AF-Chiral": ((junction[0], 0.46 * j), (13, 0), "left"),
+        "AF-PM": ((junction[0] + 0.94 * (alpha[-1] - junction[0]), j), (0, 24), "right"),
+        "Chiral-PM": ((alpha_curve, h_curve), (16, 50), "left"),
+    }
+    box = dict(boxstyle="round,pad=0.27", facecolor="white", edgecolor="none", alpha=0.95)
+    link = dict(arrowstyle="-", color=INK, linewidth=0.7, shrinkA=2, shrinkB=1,
+                path_effects=[path_effects.withStroke(linewidth=1.5, foreground="white",
+                                                     alpha=0.8)])
+    for key, (point, offset, align) in anchors.items():
+        if key in powers:
+            ax.annotate(powers[key], point, xytext=offset, textcoords="offset points",
+                        ha=align, va="center", fontsize=9, color=INK, zorder=9,
+                        bbox=box, arrowprops=link)
+    ax.scatter(*junction, marker="*", s=142, facecolor="#E36D35", edgecolor=INK,
+               linewidth=0.8, zorder=10)
+    title = "Junction" + ("\n" + powers["Junction"] if "Junction" in powers else "")
+    ax.annotate(title, junction, xytext=(0, 75), textcoords="offset points",
+                ha="center", va="center", fontsize=9, weight="bold", color=INK,
+                zorder=11, bbox=box, arrowprops=link)
     return figure
 
 
@@ -641,7 +784,7 @@ def _cut_figure(plt, data, *, derivative):
 
 
 def plot_results(data, output):
-    """绘制相图、相区及相界尺寸标度、参数截线与一阶差分。"""
+    """绘制两版相图、相区及相界尺寸标度、参数截线与一阶差分。"""
     import matplotlib.pyplot as plt
 
     output = Path(output)
@@ -649,6 +792,7 @@ def plot_results(data, output):
     with mpl.rc_context(STYLE):
         for stem, draw in (
             ("01_phase_map", _phase_map),
+            ("01_phase_map_no_samples", lambda plt, data: _phase_map(plt, data, show_samples=False)),
             ("02_size_scaling", _size_scaling),
             ("03_parameter_cuts", lambda plt, data: _cut_figure(plt, data, derivative=False)),
             ("04_parameter_derivatives", lambda plt, data: _cut_figure(plt, data, derivative=True)),
@@ -678,7 +822,6 @@ def main():
         parser.error("网格点数及 q 区间数须至少为 3，workers 须为正数。")
     args.sizes = sorted(set(args.sizes))
     data_output = args.output or Path(__file__).resolve().parent / "results"
-    figure_output = args.output or FIGURE_OUTPUT
     archive = data_output / "qfi_data.npz"
     if args.plot_only:
         with np.load(archive, allow_pickle=False) as saved:
@@ -699,34 +842,42 @@ def main():
             )
             data["h_fixed_extra"] = np.array(H_EXTRA)
         missing_boundary = "boundary_scaling" not in data
-        if missing_boundary:
+        missing_junction = "junction_scaling" not in data
+        if missing_boundary or missing_junction:
             if (float(data["J"]), float(data["gamma"]), float(data["Gamma"])) != (J, GAMMA_XY, GAMMA):
-                parser.error("请使脚本中的耦合常数与归档一致，再补算相界。")
+                parser.error("请使脚本中的耦合常数与归档一致，再补算标度数据。")
+        if missing_boundary:
             boundary = phase_boundary_samples(data)
             points = [(alpha, h) for _, _, alpha, h in boundary]
             jobs = [(int(N), int(data["q_samples"]), points) for N in data["sizes"]]
             print(f"补算 {len(boundary)} 个相界点，共 {len(jobs)} 个链长。", flush=True)
-            if args.workers == 1:
-                results = list(map(evaluate_many, jobs))
-            else:
-                with ProcessPoolExecutor(max_workers=args.workers) as pool:
-                    results = list(pool.map(evaluate_many, jobs))
+            results = evaluate_jobs(jobs, args.workers)
             data.update(boundary_results(boundary, np.stack(results, axis=1)))
+        if missing_junction:
+            alpha_c, h_c = phase_junction(data)
+            jobs = [(int(N), int(data["q_samples"]), [(alpha_c, h_c)]) for N in data["sizes"]]
+            print(f"补算三相交点 ({alpha_c:g}, {h_c:g})，共 {len(jobs)} 个链长。", flush=True)
+            results = evaluate_jobs(jobs, args.workers)
+            data.update(junction_alpha=np.array(alpha_c), junction_h=np.array(h_c),
+                        junction_scaling=np.stack(results, axis=1)[0])
         if missing_cut or missing_boundary:
             write_csv(data_output, data)
+        if missing_cut or missing_boundary or missing_junction:
             np.savez_compressed(archive, **data)
     else:
         print(f"Computing {args.grid_points**2} map points, "
-              f"{4*args.cut_points} cut points and {2*len(SAMPLES)*len(args.sizes)} size points.",
+              f"{4*args.cut_points} cut points and {(2*len(SAMPLES)+1)*len(args.sizes)} size points.",
               flush=True)
         data = compute(args)
         data_output.mkdir(parents=True, exist_ok=True)
         write_csv(data_output, data)
         np.savez_compressed(archive, **data)
         print(f"Computed in {float(data['runtime_seconds']):.1f} s.", flush=True)
+    write_junction_csv(data_output, data)
+    write_scaling_fits_csv(data_output, data)
     write_derivative_csv(data_output, data)
-    plot_results(data, figure_output)
-    print(f"图片保存目录 {figure_output.resolve()}", flush=True)
+    plot_results(data, data_output)
+    print(f"图片和数据保存目录 {data_output.resolve()}", flush=True)
 
 
 if __name__ == "__main__":

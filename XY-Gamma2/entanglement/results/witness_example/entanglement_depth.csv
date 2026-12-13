@@ -1,0 +1,2 @@
+sample,region,N,J,gamma_xy,gamma_exchange,alpha,h,parity,depth_lower_bound,depth_fraction,q_star_over_pi,F_opt_normalized,depth_at_q_star,depth_at_q_star_fraction,q_witness_over_pi,F_at_witness_normalized,comparison_k,R_k_at_q_star,R_k_at_witness,B_k_at_witness_normalized,B_next_at_witness_normalized
+Custom,,64,1.0,0.6,0.6,0.8,1.18,1,6,0.09375,0.96875,370.2839342209338,5,0.078125,1.0,367.63657200379146,5,0.9383556804155296,1.1634068734297198,316.0,376.0
