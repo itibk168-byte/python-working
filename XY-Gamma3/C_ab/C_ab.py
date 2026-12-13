@@ -5,7 +5,7 @@ import numpy as np
 
 def f_k(J,gamma,Gamma,alpha,h,N):
     """
-    输入模型参数和粒子数，返回宇称空间，基态能量，k的取值，能谱和Bogoliubov准粒子的数量
+    输入模型参数和粒子数，返回宇称空间，宇称是否修正，基态能量，k的取值，能谱，准粒子的占据分布,Bogoliubov准粒子的占据数量
     pair = 1对应奇宇称空间，pair=0对应偶宇称空间
     :param J:
     :param gamma:
@@ -34,8 +34,12 @@ def f_k(J,gamma,Gamma,alpha,h,N):
         if epsilon_ke[j] < 0:
             E0_ke += epsilon_ke[j]
     count_ke = np.count_nonzero(epsilon_ke < 0)
+    f_ke = np.where(epsilon_ke < 0,1,0)
+    flag = False
     if count_ke % 2 == 1:
-        idx_ke = np.argmax(np.abs(epsilon_ke))
+        flag = True
+        idx_ke = np.argmin(np.abs(epsilon_ke))
+        f_ke[idx_ke] = 1 - f_ke[idx_ke]
         E0_ke += 2 * np.abs(epsilon_ke[idx_ke])
         if epsilon_ke[idx_ke] < 0:
             count_ke -= 1
@@ -49,8 +53,12 @@ def f_k(J,gamma,Gamma,alpha,h,N):
         if epsilon_ko[j] < 0:
             E0_ko += epsilon_ko[j]
     count_ko = np.count_nonzero(epsilon_ko < 0)
+    f_ko = np.where(epsilon_ke < 0, 1, 0)
+    flag = False
     if count_ko % 2 == 0:
-        idx_ko = np.argmax(np.abs(epsilon_ko))
+        flag = True
+        idx_ko = np.argmin(np.abs(epsilon_ko))
+        f_ko[idx_ko] = 1 - f_ko[idx_ko]
         E0_ko += 2 * np.abs(epsilon_ke[idx_ko])
         if epsilon_ko[idx_ko] < 0:
             count_ko -= 1
@@ -63,14 +71,16 @@ def f_k(J,gamma,Gamma,alpha,h,N):
         k = k_e
         epsilon = epsilon_ke
         count = count_ke
-        pair=0
+        pair = "even"
+        f = f_ke
     else:
         E0 = E0_ko
         k = k_o
         epsilon = epsilon_ko
         count = count_ko
-        pair=1
-    return pair, E0, k, epsilon, count
+        pair = "odd"
+        f = f_ko
+    return pair, flag, E0, k, epsilon, f, count
 
 
 
@@ -85,8 +95,8 @@ def main():
     parser.add_argument("--h", type=float, default=0.4)
     parser.add_argument("--N", type=int, default=8)
     args = parser.parse_args()
-    pair,E0,k,epsilon,count = f_k(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
-    print(pair,E0,k,epsilon,count)
+    pair,flag,E0,k,epsilon,f, count = f_k(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
+    print(pair,flag,E0,k,epsilon,f,count)
 
 
 
