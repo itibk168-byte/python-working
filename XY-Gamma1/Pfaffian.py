@@ -35,7 +35,7 @@ def pfaffian(matrix):
     pf = dtype(1)                   # pf值初始化
 
     for i in range(0,n,2):                          # n/2次循环，每次乘上一个主元，i表示第 i 行
-        j = i + 1 + np.argmax(M[i,i + 1:])          # 找当前行绝对值最大的候选主元，j表示第 j 列
+        j = i + 1 + np.argmax(np.abs(M[i, i + 1:])) # 找当前行绝对值最大的候选主元，j表示第 j 列
         if M[i,j] == 0:
             return dtype(0)                         # 如果有一个主元为0，那么矩阵M的Pfaffian值为0
 
