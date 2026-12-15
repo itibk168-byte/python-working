@@ -106,7 +106,7 @@ def main(alpha,h):
     F_peak = F_q[i_best]
     nQFI_q_peak = nQFI_q[i_best]
 
-    # fig, axes = plt.subplots(2, 1, figsize=(6, 8), layout="constrained")
+    # Cab_nihe, axes = plt.subplots(2, 1, figsize=(6, 8), layout="constrained")
 
     # 第一张图：原始 QFI
     # ax = axes[0]

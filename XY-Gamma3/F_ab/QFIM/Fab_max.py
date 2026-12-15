@@ -1,6 +1,8 @@
 """这是一个计算C_ab(r)的文件"""
 
 import  argparse
+from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -32,71 +34,33 @@ def f(J,gamma,Gamma,alpha,h,N):
     epsilon_ko[int(N - 1)] = -2 * (J + h)
 
     # 偶宇称的基态能量
-    E0_ke = np.sum(epsilon_ke) / 2
-    for i in k_e:
-        j = np.argmin(np.abs(k_e - i))
-        if epsilon_ke[j] < 0:
-            E0_ke += epsilon_ke[j]
-    count_ke = np.count_nonzero(epsilon_ke < 0)
-    f_ke = np.where(epsilon_ke < 0,1,0)
-    flag = False
-    if count_ke % 2 == 1:
-        flag = True
-        idx_ke = np.argmin(np.abs(epsilon_ke))
-        f_ke[idx_ke] = 1 - f_ke[idx_ke]
-        E0_ke += 2 * np.abs(epsilon_ke[idx_ke])
-        if epsilon_ke[idx_ke] < 0:
-            count_ke -= 1
-        else:
-            count_ke += 1
+    candidates = []
+    for parity, pair, k, epsilon in (
+        (0, "even", k_e, epsilon_ke),
+        (1, "odd", k_o, epsilon_ko),
+    ):
+        f_k = (epsilon < 0).astype(int)
+        flag = f_k.sum() % 2 != parity
+        if flag:
+            idx = np.argmin(np.abs(epsilon))
+            f_k[idx] = 1 - f_k[idx]
 
-    # 奇宇称的基态能量
-    E0_ko = np.sum(epsilon_ko) / 2
-    for i in k_o:
-        j = np.argmin(np.abs(k_e - i))
-        if epsilon_ko[j] < 0:
-            E0_ko += epsilon_ko[j]
-    count_ko = np.count_nonzero(epsilon_ko < 0)
-    f_ko = np.where(epsilon_ke < 0, 1, 0)
-    flag = False
-    if count_ko % 2 == 0:
-        flag = True
-        idx_ko = np.argmin(np.abs(epsilon_ko))
-        f_ko[idx_ko] = 1 - f_ko[idx_ko]
-        E0_ko += 2 * np.abs(epsilon_ke[idx_ko])
-        if epsilon_ko[idx_ko] < 0:
-            count_ko -= 1
-        else:
-            count_ko += 1
+        E0 = np.dot(epsilon, f_k - 0.5)
+        candidates.append((E0, pair, flag, k, epsilon, f_k))
 
-    # 寻找真正的基态能量以及对应的宇称空间
-    if E0_ke < E0_ko:
-        E0 = E0_ke
-        k = k_e
-        epsilon = epsilon_ke
-        count = count_ke
-        pair = "even"
-        f_k = f_ke
+    E0, pair, flag, k, epsilon, f_k = min(candidates, key=lambda item: item[0])
+    return pair, flag, E0, k, epsilon, f_k, int(f_k.sum())
+
+def nk(f_k, u_k, v_k, pair):
+    if pair == "odd":
+        f_minus = np.roll(f_k[::-1], -1)
     else:
-        E0 = E0_ko
-        k = k_o
-        epsilon = epsilon_ko
-        count = count_ko
-        pair = "odd"
-        f_k = f_ko
-    return pair, flag, E0, k, epsilon, f_k, count
+        f_minus = f_k[::-1]
 
-def nk(f_k,u_k,v_k):
-    r"""
-    输入Bogoliubov变换的系数u_k,v_k和准粒子占据状态f_k，输出n_k=<c_k^\dagger c_k>和p_k=<c_k c_{-k}>
-    :param f_k:
-    :param u_k:
-    :param v_k:
-    :return:返回的n_k,p_k是一个n维向量
-    """
-    n_k = u_k ** 2 * f_k + (v_k.real ** 2 + v_k.imag ** 2) * (1 - f_k)
-    p_k = u_k * v_k * (1 - f_k - f_k[::-1])
-    return n_k,p_k
+    n_k = u_k**2 * f_k + np.abs(v_k)**2 * (1 - f_minus)
+    p_k = u_k * v_k * (1 - f_k - f_minus)
+
+    return n_k, p_k
 
 def Gr(n_k,p_k,k,r,N):
     """
@@ -241,6 +205,25 @@ def spin_correlations(n_k, p_k, k):
 
     return tuple(np.real_if_close(c) for c in correlations)
 
+def form_factors(Cab, q):
+    q = np.atleast_1d(np.asarray(q, dtype=float))
+    N = Cab.shape[1]
+    r = np.arange(N)
+    m = N - r
+    T = np.empty((q.size, N), dtype=float)
+
+    general = (q != 0) & (q != np.pi)
+    k = q[general, None]
+    T[general] = (
+        0.5 * m * np.cos(k * r)
+        + np.sin(k * m) * np.cos((N + 1) * k) / (2 * np.sin(k))
+    )
+    T[q == 0] = m
+    T[q == np.pi] = m * (-1)**r
+
+    T[:, 1:] *= 2
+    return Cab @ T.T
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--J", type=float, default=1.0)
@@ -248,7 +231,7 @@ def main():
     parser.add_argument("--Gamma", type=float, default=0.6)
     parser.add_argument("--alpha", type=float, default=-0.5)
     parser.add_argument("--h", type=float, default=0.4)
-    parser.add_argument("--N", type=int, default=20)
+    parser.add_argument("--N", type=int, default=100)
     args = parser.parse_args()
     pair, flag, E0, k, epsilon, f_k, count = f(args.J,args.gamma,args.Gamma,args.alpha,args.h,args.N)
     # print(pair,flag,E0,k,epsilon,f_k,count)
@@ -269,30 +252,49 @@ def main():
         v_k[int(args.N / 2 - 1)] = 0
         u_k[int(args.N - 1)] = 1
         v_k[int(args.N - 1)] = 0
-    n_k, p_k = nk(f_k, u_k, v_k)
+    n_k, p_k = nk(f_k, u_k, v_k, pair)
     # print(n_k,p_k)
 
     Cab = np.asarray(spin_correlations(n_k, p_k, k))
     if np.iscomplexobj(Cab):
         raise ValueError("Cab 含有明显的虚部，请检查关联函数计算。")
 
-    r = np.arange(Cab.shape[1])
     labels = [a + b for a in "xyz" for b in "xyz"]
 
-    fig, axes = plt.subplots(
-        3, 3, figsize=(16, 9), sharex=True, layout="constrained"
-    )
+    q_grid = np.linspace(0.0, np.pi, 401)
+    Fab = form_factors(Cab, q_grid)
 
-    for ax, label, values in zip(axes.flat, labels, Cab):
-        color = "#00647D" if label[0] == label[1] else "#A34830"
-        ax.plot(r, values, color=color, linewidth=2)
-        ax.set_title(rf"$C_{{{label}}}(r)$")
-        ax.margins(y=0.18)
-        ax.spines[["top", "right"]].set_visible(False)
+    fig_f, axes_f = plt.subplots(
+        3, 3, figsize=(13, 8), sharex=True, layout="constrained"
+    )
+    fig_f.canvas.manager.set_window_title("Fab(q) - 3 x 3")
+
+    for ax, label, values in zip(axes_f.flat, labels, Fab):
+        ax.plot(q_grid / np.pi, values, linewidth=1.7)
+        ax.set_title(rf"$F_{{{label}}}(q)$")
+        ax.set_xlim(0, 1)
         ax.grid(axis="y", alpha=0.2)
 
-    for ax in axes[-1]:
-        ax.set_xlabel(r"$r$")
+    for ax in axes_f[-1]:
+        ax.set_xlabel(r"$q/\pi$")
+
+    F_q = Fab.T.reshape(q_grid.size, 3, 3)
+    F_q = 0.5 * (F_q + F_q.swapaxes(1, 2).conj())
+    lambda_max = np.linalg.eigvalsh(F_q)[:, -1]
+
+    fig_lambda, ax_lambda = plt.subplots(figsize=(8, 5), layout="constrained")
+    fig_lambda.canvas.manager.set_window_title("Maximum eigenvalue of F(q)")
+    ax_lambda.plot(q_grid / np.pi, lambda_max, color="#00647D", linewidth=2)
+    ax_lambda.set(
+        xlabel=r"$q/\pi$",
+        ylabel=r"$\lambda_{\max}[F(q)]$",
+        xlim=(0, 1),
+    )
+    ax_lambda.grid(axis="y", alpha=0.2)
+
+    output_dir = Path(__file__).resolve().parent
+    fig_f.savefig(output_dir / "Fab_q.png", dpi=300)
+    fig_lambda.savefig(output_dir / "lambda_max_F_q.png", dpi=300)
 
     plt.show()
 
