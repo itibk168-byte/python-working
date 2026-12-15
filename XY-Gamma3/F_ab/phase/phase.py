@@ -1,11 +1,13 @@
 import argparse
+import csv
 from functools import lru_cache
 from itertools import combinations
-from math import sqrt
+from math import isclose, isfinite, sqrt
 from pathlib import Path
 from typing import NamedTuple
 
 import matplotlib.pyplot as plt
+from matplotlib import patheffects
 from matplotlib.collections import PolyCollection
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.path import Path as PlotPath
@@ -13,6 +15,7 @@ import numpy as np
 
 
 DEFAULT_OUTPUT_DIR = Path(r"D:\python-code\python-working\XY-Gamma3\F_ab\phase")
+DEFAULT_FIT_TABLE = Path(__file__).resolve().with_name("seven_point_qfi_fit.csv")
 
 
 class SamplePoint(NamedTuple):
@@ -31,6 +34,107 @@ SAMPLE_POINTS = (
     SamplePoint(sqrt(1.36), -0.5, "#4A589A", "P"),
     SamplePoint(1.0, -0.25, "#8C564B", "X"),
 )
+
+
+def read_scaling_exponents(path):
+    """读取 phase_N.py 的拟合结果，并核对七个点的坐标。"""
+    rows = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            index = int(row["point"])
+            if index in rows:
+                raise ValueError(f"拟合表包含重复的点编号 {index}")
+            rows[index] = row
+
+    exponents = []
+    for index, point in enumerate(SAMPLE_POINTS, 1):
+        if index not in rows:
+            raise ValueError(f"拟合表缺少第 {index} 个点")
+        row = rows[index]
+        h_text = (row["h"] or "").strip()
+        is_root = h_text.startswith("sqrt(") and h_text.endswith(")")
+        h = sqrt(float(h_text[5:-1])) if is_root else float(h_text)
+        alpha, exponent = float(row["alpha"]), float(row["a"])
+        if not (isclose(h, point.h, rel_tol=1e-9) and isclose(alpha, point.alpha, rel_tol=1e-9)):
+            raise ValueError(f"拟合表第 {index} 个点的 (h, alpha) 与相图中的坐标不一致")
+        if not isfinite(exponent):
+            raise ValueError(f"拟合表第 {index} 个点的 a 必须为有限数值")
+        exponents.append(exponent)
+    return exponents
+
+
+def scaling_label(exponent):
+    """把拟合指数显示为最接近的简明标度指数。"""
+    powers = {1.0: "", 1.5: "^{3/2}", 1.75: "^{7/4}", 2.0: "^2"}
+    power = min(powers, key=lambda value: abs(value - exponent))
+    return rf"$F_Q^{{\max}}\sim N{powers[power]}$"
+
+
+def draw_labeled_boundary(ax, alpha, h, labels):
+    """沿相界切线排字，并在标签处留出对应长度的线段空隙。"""
+    points = np.column_stack((alpha, h))
+    screen = ax.transData.transform(points)
+    distances = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(screen, axis=0), axis=1))]
+    renderer = ax.figure.canvas.get_renderer()
+    text_halo = [patheffects.withStroke(linewidth=2.4, foreground="#f6faf8")]
+    visible = np.ones(len(points), dtype=bool)
+    for fraction, label in labels:
+        i = round(fraction * (len(points) - 1))
+        text = ax.text(*points[i], label, ha="center", va="center", color="#172536",
+                       fontsize=11, zorder=5, path_effects=text_halo, rotation_mode="anchor")
+        text.set_in_layout(False)
+        half_width = text.get_window_extent(renderer).width / 2 + 5 * ax.figure.dpi / 72
+        visible &= np.abs(distances - distances[i]) > half_width
+        tangent = screen[i + 1] - screen[i - 1]
+        text.set_rotation(np.degrees(np.arctan2(tangent[1], tangent[0])))
+
+    line, = ax.plot(*np.where(visible[:, None], points, np.nan).T,
+                    color="#26374a", linewidth=0.85, zorder=2.5)
+    line.set_path_effects([patheffects.Stroke(linewidth=1.65, foreground="#f6faf8", alpha=0.8),
+                           patheffects.Normal()])
+
+
+def mark_phase_scaling(ax, J, gamma, Gamma, exponents):
+    spiral, afm, pm, afm_spiral, afm_pm, spiral_pm, junction = map(scaling_label, exponents)
+    alpha_min, alpha_max = ax.get_xlim()
+    h_min, h_max = ax.get_ylim()
+    field = abs(J)
+    drift_scale = 4 * Gamma**2
+    alpha_c = -(J * gamma)**2 / drift_scale if drift_scale > 0 else -np.inf
+
+    # 通用参数下保留点位标度。三条相界都在视野中时采用相内和沿线排版。
+    if not (alpha_min < alpha_c < alpha_max and h_min < field < h_max):
+        for point, exponent in zip(SAMPLE_POINTS, exponents, strict=True):
+            ax.annotate(scaling_label(exponent), (point.alpha, point.h), xytext=(8, 8),
+                        textcoords="offset points", fontsize=10, color="#172536", zorder=5,
+                        path_effects=[patheffects.withStroke(linewidth=2.4, foreground="#f6faf8")])
+        return
+
+    # q=0、h=|J| 以及 h²=J²+q 对应三条相界。
+    curve_start = max(alpha_min, alpha_c + (field**2 - h_max**2) / drift_scale)
+    left_alpha = np.linspace(curve_start, alpha_c, 401)
+    critical_field = np.sqrt(field**2 + drift_scale * (alpha_c - left_alpha))
+    right_alpha = np.linspace(alpha_c, alpha_max, 401)
+    lower_field = np.linspace(h_min, field, 401)
+    ax.figure.canvas.draw()
+    draw_labeled_boundary(ax, np.full_like(lower_field, alpha_c), lower_field, [(0.61, afm_spiral)])
+    draw_labeled_boundary(ax, right_alpha, np.full_like(right_alpha, field), [(0.77, afm_pm)])
+    draw_labeled_boundary(ax, left_alpha, critical_field, [(0.32, spiral_pm)])
+    ax.annotate(junction, (alpha_c, field), xytext=(10, 11), textcoords="offset points",
+                fontsize=11, ha="left", va="bottom", zorder=5,
+                bbox=dict(boxstyle="round,pad=0.24", fc="white", ec="none", alpha=0.95),
+                arrowprops=dict(arrowstyle="-", color=SAMPLE_POINTS[-1].color,
+                                lw=0.9, shrinkA=1, shrinkB=5))
+
+    region_labels = (
+        ((alpha_min + alpha_c) / 2, h_min + 0.64 * (field - h_min), "Spiral", spiral, "#ffffff"),
+        ((alpha_c + alpha_max) / 2, h_min + 0.59 * (field - h_min), "AFM", afm, "#1b2536"),
+        ((alpha_min + alpha_max) / 2, field + 0.68 * (h_max - field), "PM", pm, "#ffffff"),
+    )
+    for alpha, h, name, label, color in region_labels:
+        ax.text(alpha, h, label, ha="center", va="center", fontsize=21, color=color, zorder=4)
+        ax.annotate(name, (alpha, h), xytext=(0, 22), textcoords="offset points",
+                    ha="center", va="bottom", fontsize=13, fontweight="semibold", color=color, zorder=4)
 
 
 def ground_state_sector(J, gamma, Gamma, alpha, h, N):
@@ -331,7 +435,7 @@ def add_plot_samples(cells):
     return samples
 
 
-def scan_f_max(J, gamma, Gamma, N, grid_size, refine_level, output_dir, show=False):
+def scan_f_max(J, gamma, Gamma, N, grid_size, refine_level, output_dir, exponents, show=False):
     q_grid, weights = form_factor_weights(N)
     cells = adaptive_cells(grid_size, refine_level, phase_probe(J, gamma, Gamma, N))
     boundary_counts = {
@@ -379,8 +483,9 @@ def scan_f_max(J, gamma, Gamma, N, grid_size, refine_level, output_dir, show=Fal
     ax.set(xlabel=r"$\alpha$", ylabel=r"$h$", xlim=(-1, 1), ylim=(0, 2))
     ax.set_title(rf"$F_{{\max}}(\alpha,h),\quad N={N}$")
     for point in SAMPLE_POINTS:
-        ax.scatter(point.alpha, point.h, color=point.color, marker=point.marker, s=53,
-                   edgecolors="white", linewidths=0.9, zorder=3)
+        ax.scatter(point.alpha, point.h, color=point.color, marker=point.marker, s=38,
+                   edgecolors="white", linewidths=0.9, zorder=6)
+    mark_phase_scaling(ax, J, gamma, Gamma, exponents)
     if show:
         plt.show(block=False)
 
@@ -421,6 +526,8 @@ def main():
     parser.add_argument("--grid-size", type=int, default=17, help="coarse grid edges on each axis")
     parser.add_argument("--refine-level", type=int, default=7, help="boundary subdivision depth")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--fit-table", type=Path, default=DEFAULT_FIT_TABLE,
+                        help="CSV of scaling exponents produced by phase_N.py")
     parser.add_argument("--show", action="store_true", help="display the saved phase diagram")
     args = parser.parse_args()
 
@@ -432,9 +539,14 @@ def main():
     if args.refine_level < 0:
         parser.error("refine-level must be nonnegative")
 
+    try:
+        exponents = read_scaling_exponents(args.fit_table)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        parser.error(f"无法读取拟合表 {args.fit_table}: {error}")
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     phase_fig = scan_f_max(args.J, args.gamma, args.Gamma, args.N, args.grid_size,
-                           args.refine_level, args.output_dir, show=args.show)
+                           args.refine_level, args.output_dir, exponents, show=args.show)
     if args.show:
         plt.show()
     plt.close(phase_fig)
