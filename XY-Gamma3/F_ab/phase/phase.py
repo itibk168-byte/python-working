@@ -14,25 +14,23 @@ from matplotlib.path import Path as PlotPath
 import numpy as np
 
 
-DEFAULT_OUTPUT_DIR = Path(r"D:\python-code\python-working\XY-Gamma3\F_ab\phase")
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent
 DEFAULT_FIT_TABLE = Path(__file__).resolve().with_name("seven_point_qfi_fit.csv")
 
 
 class SamplePoint(NamedTuple):
     h: float
     alpha: float
-    color: str
-    marker: str
 
 
 SAMPLE_POINTS = (
-    SamplePoint(0.4, -0.5, "#0072B2", "o"),
-    SamplePoint(0.4, 0.5, "#D55E00", "s"),
-    SamplePoint(1.4, 0.5, "#009E73", "^"),
-    SamplePoint(0.4, -0.25, "#8F3B76", "D"),
-    SamplePoint(1.0, 0.5, "#B37805", "v"),
-    SamplePoint(sqrt(1.36), -0.5, "#4A589A", "P"),
-    SamplePoint(1.0, -0.25, "#8C564B", "X"),
+    SamplePoint(0.4, -0.5),
+    SamplePoint(0.4, 0.5),
+    SamplePoint(1.4, 0.5),
+    SamplePoint(0.4, -0.25),
+    SamplePoint(1.0, 0.5),
+    SamplePoint(sqrt(1.36), -0.5),
+    SamplePoint(1.0, -0.25),
 )
 
 
@@ -120,10 +118,12 @@ def mark_phase_scaling(ax, J, gamma, Gamma, exponents):
     draw_labeled_boundary(ax, np.full_like(lower_field, alpha_c), lower_field, [(0.61, afm_spiral)])
     draw_labeled_boundary(ax, right_alpha, np.full_like(right_alpha, field), [(0.77, afm_pm)])
     draw_labeled_boundary(ax, left_alpha, critical_field, [(0.32, spiral_pm)])
+    ax.plot(alpha_c, field, "*", color="#D62728", markersize=9,
+            markeredgecolor="white", markeredgewidth=0.5, zorder=6)
     ax.annotate(junction, (alpha_c, field), xytext=(10, 11), textcoords="offset points",
                 fontsize=11, ha="left", va="bottom", zorder=5,
                 bbox=dict(boxstyle="round,pad=0.24", fc="white", ec="none", alpha=0.95),
-                arrowprops=dict(arrowstyle="-", color=SAMPLE_POINTS[-1].color,
+                arrowprops=dict(arrowstyle="-", color="#8C564B",
                                 lw=0.9, shrinkA=1, shrinkB=5))
 
     region_labels = (
@@ -481,10 +481,6 @@ def scan_f_max(J, gamma, Gamma, N, grid_size, refine_level, output_dir, exponent
     ax.add_collection(image)
     fig.colorbar(image, ax=ax, label=r"$F_{\max}$")
     ax.set(xlabel=r"$\alpha$", ylabel=r"$h$", xlim=(-1, 1), ylim=(0, 2))
-    ax.set_title(rf"$F_{{\max}}(\alpha,h),\quad N={N}$")
-    for point in SAMPLE_POINTS:
-        ax.scatter(point.alpha, point.h, color=point.color, marker=point.marker, s=38,
-                   edgecolors="white", linewidths=0.9, zorder=6)
     mark_phase_scaling(ax, J, gamma, Gamma, exponents)
     if show:
         plt.show(block=False)

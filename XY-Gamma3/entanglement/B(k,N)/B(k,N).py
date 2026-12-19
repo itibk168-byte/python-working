@@ -16,11 +16,8 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import MultipleLocator
 
 
-DEFAULT_MODEL = Path(r"D:\python-code\python-working\XY-Gamma3\F_ab\QFIM\Fab_max.py")
-DEFAULT_OUTPUT = (
-    Path(r"D:\python-code\python-working\XY-Gamma3\entanglement\B(k,N)")
-    / "qfi_entanglement_depth.png"
-)
+DEFAULT_MODEL = Path(__file__).resolve().parents[2] / "F_ab" / "QFIM" / "Fab_max.py"
+DEFAULT_OUTPUT = Path(__file__).resolve().with_name("qfi_entanglement_depth.png")
 
 
 def weighted_bounds(q, N):
@@ -87,13 +84,6 @@ def plot_depth(q, qfi, bounds, args):
     ax.yaxis.label.set_size(13)
     for spine in ax.spines.values():
         spine.set_color("#526171")
-
-    fig.text(0.10, 0.937, "Weighted QFI and entanglement depth",
-             fontsize=20, weight="semibold", color="#17212c")
-    parameters = (rf"XY–Gamma ground state  ·  $N={args.N}$  ·  $J={args.J:g}$, "
-                  rf"$\gamma={args.gamma:g}$, $\Gamma={args.Gamma:g}$, "
-                  rf"$\alpha={args.alpha:g}$, $h={args.h:g}$")
-    fig.text(0.10, 0.885, parameters, fontsize=10, color="#475769")
 
     handles = [
         Line2D([], [], color="#17212c", linewidth=1.9, label=r"$F_Q^{\max}(q)$"),
