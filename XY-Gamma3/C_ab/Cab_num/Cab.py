@@ -70,12 +70,12 @@ def Gr(n_k, p_k, k, r, N):
     return G_r, P_r
 
 
-def two_majorana(G_r, P_r, G__r):
+def two_majorana(G_r, P_r):
     """由 G_r、P_r 和 G_{-r} 计算四个 Majorana 收缩。"""
-    AA_r = G_r - G__r + P_r - P_r.conj()
-    AB_r = -G_r - G__r - P_r - P_r.conj()
-    BA_r = G_r + G__r - P_r - P_r.conj()
-    BB_r = -G_r + G__r + P_r - P_r.conj()
+    AA_r = G_r - G_r.conj() + P_r - P_r.conj()
+    AB_r = -G_r - G_r.conj() - P_r - P_r.conj()
+    BA_r = G_r + G_r.conj() - P_r - P_r.conj()
+    BB_r = -G_r + G_r.conj() + P_r - P_r.conj()
     return AA_r, AB_r, BA_r, BB_r
 
 
@@ -143,20 +143,18 @@ def spin_correlations(n_k, p_k, k):
     contractions = np.empty((N, 2, 2), dtype=complex)
     contractions[0] = [[1, mz], [-mz, -1]]
 
-    correlations = np.empty((9, N), dtype=complex)
-    Cxx, Cxy, Cxz, Cyx, Cyy, Cyz, Czx, Czy, Czz = correlations
-    correlations[:, 0] = [1, 0, 0, 0, 1, 0, 0, 0, 1 - mz**2]
+    correlations = np.empty((5, N), dtype=complex)
+    Cxx, Cxy, Cyx, Cyy, Czz = correlations
+    correlations[:, 0] = [1, 0, 0, 1, 1 - mz**2]
 
     for r in range(1, N):
         G_r, P_r = Gr(n_k, p_k, k, r, N)
-        aa, ab, ba, bb = two_majorana(G_r, P_r, G_r.conj())
+        aa, ab, ba, bb = two_majorana(G_r, P_r)
         contractions[r] = [[aa, ab], [ba, bb]]
         Czz[r] = 4 * (abs(P_r)**2 - abs(G_r)**2)
 
     def wick(ops):
         matrix = Pfaffian_metrix(ops, contractions)
-        if len(ops) % 2:
-            matrix = np.pad(matrix, ((1, 0), (1, 0)), mode="constant")
         return pfaffian(matrix)
 
     for r in range(1, N):
@@ -167,17 +165,6 @@ def spin_correlations(n_k, p_k, k):
         yx = wick([(0, A), *string, (r, A)])
         Cxy[r] = 0.5j * (xy + yx)
         Cyx[r] = 0.5j * (yx + xy)
-
-    for r in range(1, N):
-        prefix_j_without_i = [(l, t) for l in range(1, r) for t in (A, B)]
-
-        xz = wick([(0, A), (r, A), (r, B)])
-        yz = 1j * wick([(0, B), (r, A), (r, B)])
-        zx = wick([*prefix_j_without_i, (r, A)])
-        zy = 1j * wick([*prefix_j_without_i, (r, B)])
-
-        Cxz[r] = Czx[r] = 0.5 * (xz + zx)
-        Cyz[r] = Czy[r] = 0.5 * (yz + zy)
 
     return tuple(np.real_if_close(c) for c in correlations)
 

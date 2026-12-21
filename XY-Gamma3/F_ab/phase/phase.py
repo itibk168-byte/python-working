@@ -65,7 +65,7 @@ def scaling_label(exponent):
     """把拟合指数显示为最接近的简明标度指数。"""
     powers = {1.0: "", 1.5: "^{3/2}", 1.75: "^{7/4}", 2.0: "^2"}
     power = min(powers, key=lambda value: abs(value - exponent))
-    return rf"$F_Q^{{\max}}\sim N{powers[power]}$"
+    return rf"$F_Q^{{\mathrm{{opt}}}}\sim N{powers[power]}$"
 
 
 def draw_labeled_boundary(ax, alpha, h, labels):
@@ -479,7 +479,7 @@ def scan_f_max(J, gamma, Gamma, N, grid_size, refine_level, output_dir, exponent
     image = PolyCollection(vertices, cmap=phase_cmap, edgecolors="none")
     image.set_array(np.ma.masked_invalid(F_max))
     ax.add_collection(image)
-    fig.colorbar(image, ax=ax, label=r"$F_{\max}$")
+    fig.colorbar(image, ax=ax, label=r"$F_Q^{\mathrm{opt}}$")
     ax.set(xlabel=r"$\alpha$", ylabel=r"$h$", xlim=(-1, 1), ylim=(0, 2))
     mark_phase_scaling(ax, J, gamma, Gamma, exponents)
     if show:
