@@ -1,5 +1,6 @@
 import numpy as np
 import argparse
+import matplotlib.pyplot as plt
 
 def f(J, gamma, Gamma, alpha, h, N):
     """计算基态所属宇称、基态能量、动量、能谱及准粒子占据。"""
@@ -175,10 +176,22 @@ def main():
     ak = J * np.cos(k) - h
     g = -Gamma * (1 + alpha) + 1j * J * gamma
     Ek = np.sqrt(ak ** 2 + abs(g) ** 2 * np.sin(k) ** 2)
-    u_k = np.sqrt((1 + ak / Ek) / 2)
-    v_k = g * np.sin(k) / np.sqrt(2 * Ek * (Ek + ak))
+    if pair == "even":
+        u_k = np.sqrt((1 + ak / Ek) / 2)
+        v_k = g * np.sin(k) / np.sqrt(2 * Ek * (Ek + ak))
+    else:
+        u_k = np.sqrt((1 + ak / Ek) / 2)
+        v_k = g * np.sin(k) / np.sqrt(2 * Ek * (Ek + ak))
+        u_k[int(N / 2) -1] = 1
+        v_k[int(N / 2)- 1] = 0
+        u_k[N - 1] = 1
+        v_k[N - 1] = 0
+
     n_k,p_k = nk(f_k,u_k,v_k,pair)
     Cxx,Cxy,Cyx,Cyy,Czz = spin_correlations(n_k, p_k, k)
+
+    plt.plot(range(0,N),Cxx)
+    plt.show()
 
 
 if __name__ == "__main__":
