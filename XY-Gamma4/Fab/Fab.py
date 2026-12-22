@@ -1,6 +1,7 @@
 import numpy as np
 import argparse
 import matplotlib.pyplot as plt
+from pathlib import Path
 
 def f(J, gamma, Gamma, alpha, h, N):
     """计算基态所属宇称、基态能量、动量、能谱及准粒子占据。"""
@@ -175,23 +176,58 @@ def main():
     pair, flag, E0, k, epsilon, f_k, f_k_sum = f(J, gamma, Gamma, alpha, h, N)
     ak = J * np.cos(k) - h
     g = -Gamma * (1 + alpha) + 1j * J * gamma
-    Ek = np.sqrt(ak ** 2 + abs(g) ** 2 * np.sin(k) ** 2)
-    if pair == "even":
-        u_k = np.sqrt((1 + ak / Ek) / 2)
-        v_k = g * np.sin(k) / np.sqrt(2 * Ek * (Ek + ak))
-    else:
-        u_k = np.sqrt((1 + ak / Ek) / 2)
-        v_k = g * np.sin(k) / np.sqrt(2 * Ek * (Ek + ak))
-        u_k[int(N / 2) -1] = 1
-        v_k[int(N / 2)- 1] = 0
-        u_k[N - 1] = 1
-        v_k[N - 1] = 0
+    half_theta = 0.5 * np.arctan2(abs(g) * np.sin(k), ak)
+    if pair == "odd":
+        half_theta[[N // 2 - 1, N - 1]] = 0.0  # k=0, π
+
+    u_k = np.cos(half_theta)
+    v_k = np.exp(1j * np.angle(g)) * np.sin(half_theta)
 
     n_k,p_k = nk(f_k,u_k,v_k,pair)
     Cxx,Cxy,Cyx,Cyy,Czz = spin_correlations(n_k, p_k, k)
 
-    plt.plot(range(0,N),Cxx)
-    plt.show()
+    # Fab
+    Fxx_q = []
+    Fxy_q = []
+    Fyx_q = []
+    Fyy_q = []
+    Fzz_q = []
+    for q in np.linspace(0, np.pi, int(N / 2 + 1)):
+        Tr_q = []
+        for r in range(0,N):
+            Value1 = sum(np.cos(q * j) * np.cos(q * (j + r)) for j in range(1,N - r + 1))
+            Tr_q.append(Value1)
+
+        Value_xx = 2 * sum(Cxx * Tr_q) - Cxx[0] * Tr_q[0]
+        Fxx_q.append(Value_xx)
+        Value_xy = 2 * sum(Cxy * Tr_q) - Cxy[0] * Tr_q[0]
+        Fxy_q.append(Value_xy)
+        Value_yx = 2 * sum(Cyx * Tr_q) - Cyx[0] * Tr_q[0]
+        Fyx_q.append(Value_yx)
+        Value_yy = 2 * sum(Cyy * Tr_q) - Cyy[0] * Tr_q[0]
+        Fyy_q.append(Value_yy)
+        Value_zz = 2 * sum(Czz * Tr_q) - Czz[0] * Tr_q[0]
+        Fzz_q.append(Value_zz)
+
+
+    fig, ax = plt.subplots(figsize=(12, 8))
+
+    ax.plot(np.linspace(0, np.pi, int(N / 2 + 1)), Fxx_q, label='Fxx', linestyle='-')
+    ax.plot(np.linspace(0, np.pi, int(N / 2 + 1)), Fxy_q, label='Fxy', linestyle='--')
+    ax.plot(np.linspace(0, np.pi, int(N / 2 + 1)), Fyx_q, label='Fyx', linestyle=':')
+    ax.plot(np.linspace(0, np.pi, int(N / 2 + 1)), Fyy_q, label='Fyy', linestyle='-.')
+    ax.plot(np.linspace(0, np.pi, int(N / 2 + 1)), Fzz_q, label='Fzz', linestyle='--')
+
+    ax.set_xlabel('q')
+    ax.set_ylabel('$F_{ab}$')
+    ax.grid(axis="y", alpha=0.2)
+    ax.legend()
+
+    output_path = Path(r"D:\python-code\python-working\XY-Gamma4\Fab\Fab.png")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=300, bbox_inches="tight")
+
+
 
 
 if __name__ == "__main__":
