@@ -186,7 +186,53 @@ def main():
     n_k,p_k = nk(f_k,u_k,v_k,pair)
     Cxx,Cxy,Cyx,Cyy,Czz = spin_correlations(n_k, p_k, k)
 
+    # 计算旋转角
+    phi = 0.5 * np.arctan2(Gamma * (1 + alpha), J * gamma)
 
+    # 构造旋转矩阵
+    c, s = np.cos(phi), np.sin(phi)
+    R = np.array([
+        [c, -s],
+        [s,  c]
+    ])
+
+    # 构造每个距离 r 对应的 2×2 关联矩阵
+    C = np.array([
+        [Cxx, Cxy],
+        [Cyx, Cyy]
+    ]).transpose(2, 0, 1)
+
+    # 对所有距离的关联矩阵进行旋转
+    Cp = R.T @ C @ R
+
+    # 提取对角化后的关联函数
+    Cxp = Cp[:, 0, 0]
+    Cyp = Cp[:, 1, 1]
+    Czp = Czz
+
+    # 检查对角化结果
+    print(f"phi = {np.degrees(phi):.6f} deg")
+    print(f"max |Cx'y'| = {np.max(np.abs(Cp[:, 0, 1])):.3e}")
+
+    # 绘制关联函数
+    r = np.arange(N)
+
+    fig, axes = plt.subplots(
+        3, 1, figsize=(8, 6),
+        sharex=True, constrained_layout=True
+    )
+
+    for ax, values, axis, color in zip(
+        axes, (Cxp, Cyp, Czp), "xyz",
+        ("#155AA3", "#BC531D", "#138270")
+    ):
+        ax.axhline(0, color="0.75", lw=0.8)
+        ax.plot(r, values[r], "o-", ms=3, lw=1.1, color=color)
+        ax.set_ylabel(rf"$C_{{{axis}'{axis}'}}(r)$", fontsize=13)
+
+    axes[-1].set_xlabel(r"$r$", fontsize=13)
+
+    plt.show()
 
 
 

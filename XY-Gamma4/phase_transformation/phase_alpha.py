@@ -4,7 +4,6 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 from matplotlib.collections import PolyCollection
 
-
 def f(J, gamma, Gamma, alpha, h, N):
     """计算基态所属宇称、基态能量、动量、能谱及准粒子占据。"""
     if N % 2 == 1:
@@ -15,11 +14,11 @@ def f(J, gamma, Gamma, alpha, h, N):
 
     epsilon_ke = 2 * Gamma * (1 - alpha) * np.sin(k_e) + 2 * np.sqrt(
         (J * np.cos(k_e) - h) ** 2
-        + (J ** 2 * gamma ** 2 + Gamma ** 2 * (alpha + 1) ** 2) * np.sin(k_e) ** 2
+        + (J**2 * gamma**2 + Gamma**2 * (alpha + 1) ** 2) * np.sin(k_e) ** 2
     )
     epsilon_ko = 2 * Gamma * (1 - alpha) * np.sin(k_o) + 2 * np.sqrt(
         (J * np.cos(k_o) - h) ** 2
-        + (J ** 2 * gamma ** 2 + Gamma ** 2 * (alpha + 1) ** 2) * np.sin(k_o) ** 2
+        + (J**2 * gamma**2 + Gamma**2 * (alpha + 1) ** 2) * np.sin(k_o) ** 2
     )
 
     # 奇宇称空间的 k=0 和 k=π 模式单独处理。
@@ -28,8 +27,8 @@ def f(J, gamma, Gamma, alpha, h, N):
 
     candidates = []
     for parity, pair, k, epsilon in (
-            (0, "even", k_e, epsilon_ke),
-            (1, "odd", k_o, epsilon_ko),
+        (0, "even", k_e, epsilon_ke),
+        (1, "odd", k_o, epsilon_ko),
     ):
         f_k = (epsilon < 0).astype(int)
         flag = f_k.sum() % 2 != parity
@@ -56,13 +55,11 @@ def nk(f_k, u_k, v_k, pair):
     p_k = u_k * v_k * (1 - f_k - f_minus)
     return n_k, p_k
 
-
 def Gr(n_k, p_k, k, r, N):
     """计算距离 r 对应的 G_r 和 P_r。"""
     G_r = np.sum(np.exp(1j * k * r) * n_k) / N
     P_r = np.sum(np.exp(-1j * k * r) * p_k) / N
     return G_r, P_r
-
 
 def two_majorana(G_r, P_r):
     """由 G_r、P_r 和 G_{-r} 计算四个 Majorana 收缩。"""
@@ -116,7 +113,6 @@ def pfaffian(matrix):
 
     return pf
 
-
 def Pfaffian_metrix(ops, contractions):
     """根据算符序列和收缩值构建反对称矩阵。"""
     matrix = np.zeros((len(ops), len(ops)), dtype=complex)
@@ -162,94 +158,87 @@ def spin_correlations(n_k, p_k, k):
 
     return tuple(np.real_if_close(c) for c in correlations)
 
+def qfi_weights(N):
+    r = np.arange(N)
+    length = N - r
+    q = np.linspace(0, np.pi, N // 2 + 1)
+    q_mid = q[1:-1, None]
+
+    weights = np.empty((q.size, N))
+    weights[0] = length
+    weights[-1] = length * (-1)**r
+    weights[1:-1] = 0.5 * (
+        length * np.cos(q_mid * r) - np.sin(q_mid * r) / np.tan(q_mid)
+    )
+    weights[:, 1:] *= 2
+    return weights
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--J", type=float, default=1.0)
     parser.add_argument("--gamma", type=float, default=0.6)
     parser.add_argument("--Gamma", type=float, default=0.6)
-    # parser.add_argument("--alpha", type=float, default=-0.5)
     parser.add_argument("--h", type=float, default=0.4)
-    parser.add_argument("--N", type=int, default=200)
+    parser.add_argument("--N", type=int, nargs="+", default=[70, 80, 90, 100])
     args = parser.parse_args()
 
-    def f_max(J, gamma, Gamma, alpha, h, N):
-        pair, flag, E0, k, epsilon, f_k, f_k_sum = f(J, gamma, Gamma, alpha, h, N)
+    def f_max(J, gamma, Gamma, alpha, h, N, weights):
+        pair, _, _, k, _, f_k, _ = f(J, gamma, Gamma, alpha, h, N)
+
         ak = J * np.cos(k) - h
         g = -Gamma * (1 + alpha) + 1j * J * gamma
         half_theta = 0.5 * np.arctan2(abs(g) * np.sin(k), ak)
+
         if pair == "odd":
-            half_theta[[N // 2 - 1, N - 1]] = 0.0  # k=0, π
+            half_theta[[N // 2 - 1, N - 1]] = 0.0
 
         u_k = np.cos(half_theta)
         v_k = np.exp(1j * np.angle(g)) * np.sin(half_theta)
 
         n_k, p_k = nk(f_k, u_k, v_k, pair)
         Cxx, Cxy, Cyx, Cyy, Czz = spin_correlations(n_k, p_k, k)
+        correlations = np.stack((Cxx, Cxy, Cyy, Czz)).real
+        Fxx, Fxy, Fyy, Fzz = correlations @ weights.T
 
-        # Fab
-        Fxx_q = []
-        Fxy_q = []
-        Fyx_q = []
-        Fyy_q = []
-        Fzz_q = []
-        for q in np.linspace(0, np.pi, int(N / 2 + 1)):
-            Tr_q = []
-            for r in range(0, N):
-                Value1 = sum(np.cos(q * j) * np.cos(q * (j + r)) for j in range(1, N - r + 1))
-                Tr_q.append(Value1)
+        lambda_xy = 0.5 * (Fxx + Fyy + np.hypot(Fxx - Fyy, 2 * Fxy))
+        return np.maximum(lambda_xy, Fzz).max()
 
-            Value_xx = 2 * sum(Cxx * Tr_q) - Cxx[0] * Tr_q[0]
-            Fxx_q.append(Value_xx)
-            Value_xy = 2 * sum(Cxy * Tr_q) - Cxy[0] * Tr_q[0]
-            Fxy_q.append(Value_xy)
-            Value_yx = 2 * sum(Cyx * Tr_q) - Cyx[0] * Tr_q[0]
-            Fyx_q.append(Value_yx)
-            Value_yy = 2 * sum(Cyy * Tr_q) - Cyy[0] * Tr_q[0]
-            Fyy_q.append(Value_yy)
-            Value_zz = 2 * sum(Czz * Tr_q) - Czz[0] * Tr_q[0]
-            Fzz_q.append(Value_zz)
-
-        Fxx_q = np.asarray(Fxx_q, dtype=float)
-        Fyy_q = np.asarray(Fyy_q, dtype=float)
-        Fxy_q = np.asarray(Fxy_q, dtype=float)
-        Fyx_q = np.asarray(Fyx_q, dtype=float)
-        Fzz_q = np.asarray(Fzz_q, dtype=float)
-
-        lambda_1 = (Fxx_q + Fyy_q + np.sqrt((Fxx_q - Fyy_q) ** 2 + 4 * Fxy_q ** 2)) / 2
-        lambda_2 = (Fxx_q + Fyy_q - np.sqrt((Fxx_q - Fyy_q) ** 2 + 4 * Fxy_q ** 2)) / 2
-        lambda_3 = Fzz_q
-        F_max = np.maximum.reduce([lambda_1, lambda_2, lambda_3])
-        return np.max(F_max)
-
-    J = args.J
-    gamma = args.gamma
-    Gamma = args.Gamma
-    N = args.N
-    h = args.h
-    alpha_grid = np.linspace(-0.26, -0.24, 101)
+    J, gamma, Gamma, h = args.J, args.gamma, args.Gamma, args.h
+    sizes = args.N
+    if any(N < 2 or N % 2 for N in sizes):
+        parser.error("--N 必须为大于等于 2 的偶数")
 
 
-    F_max = []
-    for alpha in alpha_grid:
-        value = f_max(J, gamma, Gamma, alpha, h, N)
-        F_max.append(value)
+    alpha_grid = np.linspace(-0.3, -0.2, 101)
 
-    dF_dalpha = np.gradient(F_max, alpha_grid, edge_order=2)
+    F_max = np.empty((len(sizes), len(alpha_grid)), dtype=float)
 
-    fig, axes = plt.subplots(2,1,figsize=(8,8))
-    # 第一张图
-    axes[0].plot(alpha_grid, F_max, 'b-')
+    for i, size in enumerate(sizes):
+        weights = qfi_weights(size)
+        for j, alpha in enumerate(alpha_grid):
+            F_max[i, j] = f_max(J, gamma, Gamma, alpha, h, size, weights)
+
+    dF_dh = np.gradient(F_max, alpha_grid, axis=1, edge_order=2)
+
+    fig, axes = plt.subplots(2,1, figsize=(8, 12))
+
+    for size, F in zip(sizes, F_max):
+        axes[0].plot(alpha_grid, abs(F), label=fr"$N={size}$")
     axes[0].set_xlabel(r"$\alpha$")
-    axes[0].set_ylabel("$F_Q^{opt}$")
-    # 第二张图
-    axes[1].plot(alpha_grid, dF_dalpha, 'b-')
-    axes[1].set_xlabel(r"$\alpha$")
-    axes[1].set_ylabel(r"$\partial F_Q^{\mathrm{opt}}/\partial\alpha$")
+    axes[0].set_ylabel(r"$F_Q^{\mathrm{opt}}$")
+    axes[0].legend(frameon=False)
 
-    output_path = Path(r"D:\python-code\python-working\XY-Gamma4\phase_transformation\phase_alpha.png")
+    for size, derivative in zip(sizes, dF_dh):
+        axes[1].plot(alpha_grid, abs(derivative), label=fr"$N={size}$")
+    axes[1].set_xlabel(r"$\alpha$")
+    axes[1].set_ylabel(r"$|\partial F_Q^{\mathrm{opt}}/\partial h|$")
+    axes[1].legend(frameon=False)
+
+
+    output_path = Path(r"D:\python-code\python-working\XY-Gamma4\phase_transformation/phase_alpha.png")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
 
 
 if __name__ == "__main__":

@@ -178,7 +178,7 @@ def main():
     parser.add_argument("--J", type=float, default=1.0)
     parser.add_argument("--gamma", type=float, default=0.6)
     parser.add_argument("--Gamma", type=float, default=0.6)
-    parser.add_argument("--alpha", type=float, default=-0.5)
+    parser.add_argument("--alpha", type=float, default=0.5)
     parser.add_argument("--N", type=int, nargs="+", default=[70, 80, 90, 100])
     args = parser.parse_args()
 
@@ -196,7 +196,7 @@ def main():
         v_k = np.exp(1j * np.angle(g)) * np.sin(half_theta)
 
         n_k, p_k = nk(f_k, u_k, v_k, pair)
-        Cxx, Cxy, _, Cyy, Czz = spin_correlations(n_k, p_k, k)
+        Cxx, Cxy, Cyx, Cyy, Czz = spin_correlations(n_k, p_k, k)
         correlations = np.stack((Cxx, Cxy, Cyy, Czz)).real
         Fxx, Fxy, Fyy, Fzz = correlations @ weights.T
 
@@ -208,8 +208,11 @@ def main():
     if any(N < 2 or N % 2 for N in sizes):
         parser.error("--N 必须为大于等于 2 的偶数")
 
-    h_c = np.sqrt(1 - gamma ** 2 - 4 * alpha * Gamma ** 2)
-    h_grid = np.linspace(h_c - 0.3, h_c + 0.1, 101)
+    if alpha >= -1/4:
+        h_c = abs(J)
+    else:
+        h_c = np.sqrt(1 - gamma ** 2 - 4 * alpha * Gamma ** 2)
+    h_grid = np.linspace(h_c - 0.1, h_c + 0.1, 101)
 
     F_max = np.empty((len(sizes), len(h_grid)), dtype=float)
 
@@ -222,30 +225,20 @@ def main():
 
     fig, axes = plt.subplots(2,1, figsize=(8, 12))
 
-    for size, derivative in zip(sizes, dF_dh):
-        axes[0].plot(h_grid, abs(derivative), label=fr"$N={size}$")
+    for size, F in zip(sizes, F_max):
+        axes[0].plot(h_grid, abs(F), label=fr"$N={size}$")
     axes[0].set_xlabel(r"$h$")
-    axes[0].set_ylabel(r"$|\partial F_Q^{\mathrm{opt}}/\partial h|$")
+    axes[0].set_ylabel(r"$F_Q^{\mathrm{opt}}$")
     axes[0].legend(frameon=False)
 
-    size_N = np.arange(32, 128, 12)
-    fields = (h_c - 0.4, h_c, h_c + 0.4)
-    qfi_scaling = np.empty((len(fields), len(size_N)), dtype=float)
-
-    for i, size in enumerate(size_N):
-        weights = qfi_weights(size)
-        for j, h in enumerate(fields):
-            qfi_scaling[j, i] = f_max(J, gamma, Gamma, alpha, h, size, weights)
-
-    for h, values in zip(fields, qfi_scaling):
-        axes[1].plot(np.log(size_N), np.log(values), "-o", label=fr"$h={h:g}$")
-
-    axes[1].set_xlabel(r"$\ln N$")
-    axes[1].set_ylabel(r"$\ln F_Q^{\mathrm{opt}}$")
+    for size, derivative in zip(sizes, dF_dh):
+        axes[1].plot(h_grid, abs(derivative), label=fr"$N={size}$")
+    axes[1].set_xlabel(r"$h$")
+    axes[1].set_ylabel(r"$|\partial F_Q^{\mathrm{opt}}/\partial h|$")
     axes[1].legend(frameon=False)
 
 
-    output_path = Path(r"D:\python-code\python-working\XY-Gamma4\phase_transformation/phase_h_alpha__0.5.png")
+    output_path = Path(r"D:\python-code\python-working\XY-Gamma4\phase_transformation/phase_h_alpha0.5.png")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
